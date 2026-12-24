@@ -1,0 +1,11 @@
+/target/
+/dist/
+/scratch/
+.DS_Store
+*.log
+*.pdf
+*.docx
+*.zip
+*.e57
+*.las
+*.3dm
