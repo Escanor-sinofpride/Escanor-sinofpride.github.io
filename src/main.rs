@@ -291,6 +291,10 @@ fn App() -> impl IntoView {
     let cv_clean_mode = RwSignal::new(false);
     let waffle_isolated = RwSignal::new(true);
     let cv_guide_seq = RwSignal::new(0_usize);
+    let cv_guide_grabs = RwSignal::new(0_usize);
+    let clean_ptr_handled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gh_ptr_handled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cv_ptr_handled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     let dismiss_cv_guide = move || {
         cv_guide_seq.set(0);
@@ -2197,22 +2201,64 @@ fn App() -> impl IntoView {
             <Show when=move || story_stage.get() == StoryStage::Workspace>
                 <div class="workspace-mode-switch" on:pointerdown=move |ev| ev.stop_propagation()>
                     <button
+                        type="button"
                         attr:data-action="gh-btn"
                         class=move || if workspace_mode.get() == WorkspaceMode::GhInterface { "ws-switch-btn is-active" } else { "ws-switch-btn" }
-                        on:click=move |_| {
-                            workspace_mode.set(WorkspaceMode::GhInterface);
+                        on:pointerdown={
+                            let h = gh_ptr_handled.clone();
+                            move |ev: web_sys::PointerEvent| {
+                                if ev.button() == 0 {
+                                    ev.stop_propagation();
+                                    ev.prevent_default();
+                                    h.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    workspace_mode.set(WorkspaceMode::GhInterface);
+                                }
+                            }
+                        }
+                        on:click={
+                            let h = gh_ptr_handled.clone();
+                            move |ev: web_sys::MouseEvent| {
+                                ev.stop_propagation();
+                                if h.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                                    return;
+                                }
+                                workspace_mode.set(WorkspaceMode::GhInterface);
+                            }
                         }
                     >
                         "GH INTERFACE"
                     </button>
                     <button
+                        type="button"
                         attr:data-action="cv-btn"
                         class=move || if workspace_mode.get() == WorkspaceMode::MyCv { "ws-switch-btn is-active" } else { "ws-switch-btn" }
-                        on:click=move |_| {
-                            workspace_mode.set(WorkspaceMode::MyCv);
-                            fit_cv_req.update(|s| *s += 1);
-                            if three_inited.get_untracked() && waffle_isolated.get_untracked() {
-                                three_isolate_model("projects", param_count.get_untracked(), param_twist.get_untracked(), param_height.get_untracked());
+                        on:pointerdown={
+                            let h = cv_ptr_handled.clone();
+                            move |ev: web_sys::PointerEvent| {
+                                if ev.button() == 0 {
+                                    ev.stop_propagation();
+                                    ev.prevent_default();
+                                    h.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    workspace_mode.set(WorkspaceMode::MyCv);
+                                    fit_cv_req.update(|s| *s += 1);
+                                    if three_inited.get_untracked() && waffle_isolated.get_untracked() {
+                                        three_isolate_model("projects", param_count.get_untracked(), param_twist.get_untracked(), param_height.get_untracked());
+                                    }
+                                }
+                            }
+                        }
+                        on:click={
+                            let h = cv_ptr_handled.clone();
+                            move |ev: web_sys::MouseEvent| {
+                                ev.stop_propagation();
+                                if h.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                                    return;
+                                }
+                                workspace_mode.set(WorkspaceMode::MyCv);
+                                fit_cv_req.update(|s| *s += 1);
+                                if three_inited.get_untracked() && waffle_isolated.get_untracked() {
+                                    three_isolate_model("projects", param_count.get_untracked(), param_twist.get_untracked(), param_height.get_untracked());
+                                }
                             }
                         }
                     >
@@ -3257,6 +3303,7 @@ fn App() -> impl IntoView {
                     has_popover=Signal::derive(move || active_model_pop.get().is_some())
                     ball_pos=gh_attr_pos
                     dragging_ball=dragging_3d_handle
+                    grab_count=cv_guide_grabs
                     reduced_motion=reduced_motion
                 />
             </Show>
@@ -3380,16 +3427,43 @@ fn App() -> impl IntoView {
                     </button>
                     <button class="hud-btn" on:click=move |_| { cv_clean_mode.set(false); fit_cv_req.update(|s| *s += 1); }>"Auto-Arrange"</button>
                     <button
+                        type="button"
                         attr:data-action="clean-toggle"
+                        style="min-width: 118px;"
                         class=move || if cv_clean_mode.get() { "hud-btn is-active" } else { "hud-btn" }
-                        on:click=move |_| {
-                            let next = !cv_clean_mode.get_untracked();
-                            cv_clean_mode.set(next);
-                            if next {
-                                selected_node.set(None);
-                                hovered_node.set(None);
-                                wire_preview.set(None);
-                                is_tour_running.set(false);
+                        on:pointerdown={
+                            let h = clean_ptr_handled.clone();
+                            move |ev: web_sys::PointerEvent| {
+                                if ev.button() == 0 {
+                                    ev.stop_propagation();
+                                    ev.prevent_default();
+                                    h.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    let next = !cv_clean_mode.get_untracked();
+                                    cv_clean_mode.set(next);
+                                    if next {
+                                        selected_node.set(None);
+                                        hovered_node.set(None);
+                                        wire_preview.set(None);
+                                        is_tour_running.set(false);
+                                    }
+                                }
+                            }
+                        }
+                        on:click={
+                            let h = clean_ptr_handled.clone();
+                            move |ev: web_sys::MouseEvent| {
+                                ev.stop_propagation();
+                                if h.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                                    return;
+                                }
+                                let next = !cv_clean_mode.get_untracked();
+                                cv_clean_mode.set(next);
+                                if next {
+                                    selected_node.set(None);
+                                    hovered_node.set(None);
+                                    wire_preview.set(None);
+                                    is_tour_running.set(false);
+                                }
                             }
                         }
                     >

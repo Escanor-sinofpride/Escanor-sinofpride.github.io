@@ -2849,6 +2849,16 @@ body {
   pointer-events: none;
 }
 
+.cv-guide-hitbox {
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+.cv-guide-hitbox:active {
+  cursor: grabbing;
+}
+
 .cv-guide-bubble {
   position: fixed;
   left: 0;

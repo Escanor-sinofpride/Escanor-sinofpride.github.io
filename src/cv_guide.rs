@@ -377,6 +377,8 @@ struct GuideState {
     cur_y: f64,
     init_ball_pos: (f64, f64, f64),
     anchors_ready: bool,
+    grab_override_rem: f64,
+    grab_stage: usize,
 }
 
 impl Default for GuideState {
@@ -395,6 +397,8 @@ impl Default for GuideState {
             cur_y: 748.0,
             init_ball_pos: (0.8, 0.18, 0.4),
             anchors_ready: false,
+            grab_override_rem: 0.0,
+            grab_stage: 0,
         }
     }
 }
@@ -549,6 +553,7 @@ pub fn CvOnboardingGuide(
     has_popover: Signal<bool>,
     ball_pos: RwSignal<(f64, f64, f64)>,
     dragging_ball: RwSignal<bool>,
+    grab_count: RwSignal<usize>,
     reduced_motion: bool,
 ) -> impl IntoView {
     let anchor_rc = Rc::new(RefCell::new(TravAnchor::default()));
@@ -560,11 +565,14 @@ pub fn CvOnboardingGuide(
     let idle_timer_id_arc = Arc::new(AtomicI32::new(0));
     let idle_timer_fired_arc = Arc::new(AtomicBool::new(false));
     let resize_dirty_arc = Arc::new(AtomicBool::new(false));
+    let grab_flag_arc = Arc::new(AtomicBool::new(false));
+    let grab_stage_arc = Arc::new(AtomicI32::new(0));
     let alive_arc = Arc::new(AtomicBool::new(true));
 
     let overlay_svg_ref = NodeRef::<leptos::svg::Svg>::new();
     let root_g_ref = NodeRef::<leptos::svg::G>::new();
     let char_g_ref = NodeRef::<leptos::svg::G>::new();
+    let hitbox_ref = NodeRef::<leptos::svg::Rect>::new();
     let leg_l_ref = NodeRef::<leptos::svg::Path>::new();
     let leg_r_ref = NodeRef::<leptos::svg::Path>::new();
     let torso_ref = NodeRef::<leptos::svg::Line>::new();
@@ -611,6 +619,8 @@ pub fn CvOnboardingGuide(
         let idle_tid_c = idle_timer_id_arc.clone();
         let idle_fired_c = idle_timer_fired_arc.clone();
         let resize_dirty_c = resize_dirty_arc.clone();
+        let grab_flag_c = grab_flag_arc.clone();
+        let grab_stage_c = grab_stage_arc.clone();
         let alive_c = alive_arc.clone();
 
         *raf_cell.borrow_mut() = Some(Closure::new(move |now_ms: f64| {
@@ -980,6 +990,9 @@ pub fn CvOnboardingGuide(
                     st.cur_x = a.gh_right_bar.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
                     st.cur_y = a.gh_right_top;
                     msg = "The above are few more scripts for you to explore.";
+                    if st.grab_override_rem > 0.0 {
+                        st.phase_t = st.phase_t.min(4.4);
+                    }
                     bubble_op = if st.phase_t < 4.7 {
                         1.0
                     } else {
@@ -999,6 +1012,30 @@ pub fn CvOnboardingGuide(
                     need_raf = false;
                 }
             }
+
+            // Global 5-stage grab/touch Easter egg override (persists across all phases)
+            if grab_flag_c.swap(false, Ordering::Relaxed) {
+                st.grab_stage = (grab_stage_c.load(Ordering::Relaxed) as usize).clamp(1, 5);
+                st.grab_override_rem = 2.8;
+            }
+            if st.grab_override_rem > 0.0 && char_op > 0.05 {
+                st.grab_override_rem = (st.grab_override_rem - dt).max(0.0);
+                msg = match st.grab_stage {
+                    1 => "Don't.",
+                    2 => "Don't, don't.",
+                    3 => "Ouch!",
+                    4 => "Dude, seriously? Damn bro, I told you don't.",
+                    _ => "I will call the FBI! Don't try to mishandle me!",
+                };
+                bubble_op = 1.0;
+                is_thought = false;
+            }
+
+            set_attr(
+                &hitbox_ref.get_untracked().map(|e| e.unchecked_into()),
+                "pointer-events",
+                if char_op > 0.1 { "auto" } else { "none" },
+            );
 
             render_character(
                 &st,
@@ -1166,11 +1203,36 @@ pub fn CvOnboardingGuide(
         }
     });
 
+    let grab_flag_cb = grab_flag_arc.clone();
+    let grab_stage_cb = grab_stage_arc.clone();
+
     view! {
         <div class="cv-guide-layer" aria-hidden="true">
             <svg node_ref=overlay_svg_ref class="cv-guide-svg" viewBox="0 0 1280 800" fill="none">
                 <g node_ref=root_g_ref opacity="0">
                     <g node_ref=char_g_ref stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                        <rect
+                            node_ref=hitbox_ref
+                            class="cv-guide-hitbox"
+                            x="-22"
+                            y="-76"
+                            width="44"
+                            height="74"
+                            rx="10"
+                            fill="transparent"
+                            stroke="none"
+                            on:pointerdown=move |ev: web_sys::PointerEvent| {
+                                ev.stop_propagation();
+                                ev.prevent_default();
+                                let mut stage = 1_usize;
+                                grab_count.update(|c| {
+                                    *c = c.saturating_add(1).min(5);
+                                    stage = *c;
+                                });
+                                grab_stage_cb.store(stage as i32, Ordering::Relaxed);
+                                grab_flag_cb.store(true, Ordering::Relaxed);
+                            }
+                        />
                         <path node_ref=leg_l_ref d="M 0 -22 L -10 0" />
                         <path node_ref=leg_r_ref d="M 0 -22 L 10 0" />
                         <line node_ref=torso_ref x1="0" y1="-46" x2="0" y2="-22" />
