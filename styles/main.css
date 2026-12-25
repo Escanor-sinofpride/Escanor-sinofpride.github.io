@@ -2944,3 +2944,43 @@ body {
     transition: opacity 0.14s ease;
   }
 }
+
+.cv-guide-bsod {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  pointer-events: all;
+  background: #0033aa;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: clamp(24px, 6vw, 64px);
+  text-align: center;
+  font-family: var(--font-mono);
+  user-select: none;
+  cursor: wait;
+}
+
+.cv-guide-bsod-face {
+  font-size: clamp(48px, 8vw, 96px);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.cv-guide-bsod-title {
+  font-size: clamp(24px, 4.4vw, 56px);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  max-width: 960px;
+}
+
+.cv-guide-bsod-sub {
+  font-size: clamp(12px, 1.5vw, 16px);
+  opacity: 0.88;
+  max-width: 620px;
+  line-height: 1.5;
+}

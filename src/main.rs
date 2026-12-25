@@ -3292,11 +3292,13 @@ fn App() -> impl IntoView {
 
             </Show>
 
-            // Choreographed Onboarding Guide (MY CV Phases A-C + GH INTERFACE Phases D-E)
-            <Show when=move || story_stage.get() == StoryStage::Workspace>
+            // Choreographed Onboarding Guide (MY CV Phases A-E; unmounts permanently until refresh on 12th grab)
+            <Show when=move || story_stage.get() == StoryStage::Workspace && cv_guide_grabs.get() < 12>
                 <cv_guide::CvOnboardingGuide
                     visible=Signal::derive(move || {
-                        story_stage.get() == StoryStage::Workspace && cv_guide_seq.get() > 0
+                        story_stage.get() == StoryStage::Workspace
+                            && cv_guide_seq.get() > 0
+                            && cv_guide_grabs.get() < 12
                     })
                     run_seq=cv_guide_seq
                     is_gh=Signal::derive(move || workspace_mode.get() == WorkspaceMode::GhInterface)

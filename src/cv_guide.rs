@@ -10,6 +10,7 @@ use wasm_bindgen::JsCast;
 const SPEED_PX_PER_SEC: f64 = 160.0;
 const START_WAIT_MS: i32 = 30_000;
 const BREAK_60S_MS: i32 = 60_000;
+const FREEZE_10S_MS: i32 = 10_000;
 
 thread_local! {
     static ACTIVE_RESIZE_CB: RefCell<Option<Closure<dyn FnMut()>>> = RefCell::new(None);
@@ -379,6 +380,7 @@ struct GuideState {
     anchors_ready: bool,
     grab_override_rem: f64,
     grab_stage: usize,
+    frozen: bool,
 }
 
 impl Default for GuideState {
@@ -399,6 +401,7 @@ impl Default for GuideState {
             anchors_ready: false,
             grab_override_rem: 0.0,
             grab_stage: 0,
+            frozen: false,
         }
     }
 }
@@ -564,9 +567,12 @@ pub fn CvOnboardingGuide(
     let start_timer_fired_arc = Arc::new(AtomicBool::new(false));
     let idle_timer_id_arc = Arc::new(AtomicI32::new(0));
     let idle_timer_fired_arc = Arc::new(AtomicBool::new(false));
+    let freeze_timer_id_arc = Arc::new(AtomicI32::new(0));
+    let freeze_timer_fired_arc = Arc::new(AtomicBool::new(false));
     let resize_dirty_arc = Arc::new(AtomicBool::new(false));
     let grab_flag_arc = Arc::new(AtomicBool::new(false));
     let grab_stage_arc = Arc::new(AtomicI32::new(0));
+    let bsod_active = RwSignal::new(false);
     let alive_arc = Arc::new(AtomicBool::new(true));
 
     let overlay_svg_ref = NodeRef::<leptos::svg::Svg>::new();
@@ -618,6 +624,8 @@ pub fn CvOnboardingGuide(
         let start_fired_c = start_timer_fired_arc.clone();
         let idle_tid_c = idle_timer_id_arc.clone();
         let idle_fired_c = idle_timer_fired_arc.clone();
+        let freeze_tid_c = freeze_timer_id_arc.clone();
+        let freeze_fired_c = freeze_timer_fired_arc.clone();
         let resize_dirty_c = resize_dirty_arc.clone();
         let grab_flag_c = grab_flag_arc.clone();
         let grab_stage_c = grab_stage_arc.clone();
@@ -673,6 +681,36 @@ pub fn CvOnboardingGuide(
 
             let mut st = st_c.borrow_mut();
 
+            // Check 12-stage grab/touch event before advancing timers/dt
+            if grab_flag_c.swap(false, Ordering::Relaxed) {
+                let stage = (grab_stage_c.load(Ordering::Relaxed) as usize).clamp(1, 12);
+                st.grab_stage = stage;
+                if stage <= 10 {
+                    st.grab_override_rem = 2.8;
+                } else if stage == 11 {
+                    st.frozen = true;
+                    st.grab_override_rem = 0.0;
+                    bsod_active.set(true);
+                    schedule_timer(FREEZE_10S_MS, &freeze_tid_c, &freeze_fired_c, &alive_c);
+                } else {
+                    st.frozen = false;
+                    bsod_active.set(false);
+                    cancel_timer(&start_tid_c, &start_fired_c);
+                    cancel_timer(&idle_tid_c, &idle_fired_c);
+                    cancel_timer(&freeze_tid_c, &freeze_fired_c);
+                    st.active = false;
+                    st.phase = GuidePhase::Finished;
+                }
+            }
+
+            if st.frozen && freeze_fired_c.swap(false, Ordering::Relaxed) {
+                cancel_timer(&freeze_tid_c, &freeze_fired_c);
+                st.frozen = false;
+                bsod_active.set(false);
+            }
+
+            let dt = if st.frozen { 0.0 } else { dt };
+
             if resized_this_tick {
                 match st.phase {
                     GuidePhase::BTraverseToModelControls => {
@@ -695,7 +733,7 @@ pub fn CvOnboardingGuide(
             }
 
             // Phase C trigger: 60s break elapsed -> resume from left-side buttons and climb down back to GH INTERFACE
-            if !gh_now && st.phase == GuidePhase::CWait60s && idle_fired_c.swap(false, Ordering::Relaxed) {
+            if !st.frozen && !gh_now && st.phase == GuidePhase::CWait60s && idle_fired_c.swap(false, Ordering::Relaxed) {
                 cancel_timer(&idle_tid_c, &idle_fired_c);
                 let (fresh_a, _) = measure_anchors(pop_now, gh_now);
                 *anc_c.borrow_mut() = fresh_a.clone();
@@ -729,7 +767,7 @@ pub fn CvOnboardingGuide(
                     bubble_op = 1.0;
                     is_thought = true;
                     pose = PoseMode::IdleCalm;
-                    if start_fired_c.swap(false, Ordering::Relaxed) {
+                    if !st.frozen && start_fired_c.swap(false, Ordering::Relaxed) {
                         cancel_timer(&start_tid_c, &start_fired_c);
                         let (fresh_a, _) = measure_anchors(pop_now, gh_now);
                         *anc_c.borrow_mut() = fresh_a.clone();
@@ -1013,19 +1051,21 @@ pub fn CvOnboardingGuide(
                 }
             }
 
-            // Global 5-stage grab/touch Easter egg override (persists across all phases)
-            if grab_flag_c.swap(false, Ordering::Relaxed) {
-                st.grab_stage = (grab_stage_c.load(Ordering::Relaxed) as usize).clamp(1, 5);
-                st.grab_override_rem = 2.8;
-            }
-            if st.grab_override_rem > 0.0 && char_op > 0.05 {
+            // Global 12-stage grab/touch Easter egg override (Stages 1-10 dialogue, Stage 11 BSOD 10s, Stage 12 vanish)
+            if !st.frozen && st.grab_override_rem > 0.0 && char_op > 0.05 {
                 st.grab_override_rem = (st.grab_override_rem - dt).max(0.0);
                 msg = match st.grab_stage {
-                    1 => "Don't.",
-                    2 => "Don't, don't.",
-                    3 => "Ouch!",
-                    4 => "Dude, seriously? Damn bro, I told you don't.",
-                    _ => "I will call the FBI! Don't try to mishandle me!",
+                    1 => "Hands off.",
+                    2 => "Seriously, stop poking me.",
+                    3 => "I said don't touch.",
+                    4 => "Ouch! Watch it with those clicks.",
+                    5 => "Dude, seriously?",
+                    6 => "Damn bro, I told you not to do that.",
+                    7 => "Quit dragging me around this instant.",
+                    8 => "You are really pushing your luck here, pal.",
+                    9 => "Back off right now, or I'm logging your IP.",
+                    10 => "I will call the FBI. Step away before I crash this whole window on you.",
+                    _ => "I will call the FBI. Step away before I crash this whole window on you.",
                 };
                 bubble_op = 1.0;
                 is_thought = false;
@@ -1034,7 +1074,7 @@ pub fn CvOnboardingGuide(
             set_attr(
                 &hitbox_ref.get_untracked().map(|e| e.unchecked_into()),
                 "pointer-events",
-                if char_op > 0.1 { "auto" } else { "none" },
+                if char_op > 0.1 && !st.frozen { "auto" } else { "none" },
             );
 
             render_character(
@@ -1109,6 +1149,8 @@ pub fn CvOnboardingGuide(
         let start_fired_c = start_timer_fired_arc.clone();
         let idle_tid_c = idle_timer_id_arc.clone();
         let idle_fired_c = idle_timer_fired_arc.clone();
+        let freeze_tid_c = freeze_timer_id_arc.clone();
+        let freeze_fired_c = freeze_timer_fired_arc.clone();
         let last_ms_c = last_ms_rc.clone();
         let alive_c = alive_arc.clone();
         move |_| {
@@ -1120,9 +1162,12 @@ pub fn CvOnboardingGuide(
             if !vis || seq == 0 {
                 let mut st = st_c.borrow_mut();
                 st.active = false;
+                st.frozen = false;
                 st.phase = GuidePhase::Finished;
+                bsod_active.set(false);
                 cancel_timer(&start_tid_c, &start_fired_c);
                 cancel_timer(&idle_tid_c, &idle_fired_c);
+                cancel_timer(&freeze_tid_c, &freeze_fired_c);
                 let old_id = raf_id_c.swap(0, Ordering::Relaxed);
                 if old_id != 0 {
                     if let Some(win) = web_sys::window() {
@@ -1189,11 +1234,14 @@ pub fn CvOnboardingGuide(
         let start_fired_c = start_timer_fired_arc.clone();
         let idle_tid_c = idle_timer_id_arc.clone();
         let idle_fired_c = idle_timer_fired_arc.clone();
+        let freeze_tid_c = freeze_timer_id_arc.clone();
+        let freeze_fired_c = freeze_timer_fired_arc.clone();
         move || {
             alive_c.store(false, Ordering::Relaxed);
             cleanup_dom_listeners();
             cancel_timer(&start_tid_c, &start_fired_c);
             cancel_timer(&idle_tid_c, &idle_fired_c);
+            cancel_timer(&freeze_tid_c, &freeze_fired_c);
             let id = raf_id_c.swap(0, Ordering::Relaxed);
             if id != 0 {
                 if let Some(win) = web_sys::window() {
@@ -1224,11 +1272,17 @@ pub fn CvOnboardingGuide(
                             on:pointerdown=move |ev: web_sys::PointerEvent| {
                                 ev.stop_propagation();
                                 ev.prevent_default();
+                                if bsod_active.get_untracked() {
+                                    return;
+                                }
                                 let mut stage = 1_usize;
                                 grab_count.update(|c| {
-                                    *c = c.saturating_add(1).min(5);
+                                    *c = c.saturating_add(1).min(12);
                                     stage = *c;
                                 });
+                                if stage == 11 {
+                                    bsod_active.set(true);
+                                }
                                 grab_stage_cb.store(stage as i32, Ordering::Relaxed);
                                 grab_flag_cb.store(true, Ordering::Relaxed);
                             }
@@ -1253,6 +1307,27 @@ pub fn CvOnboardingGuide(
                 <span class="cv-guide-thought-dot1"></span>
                 <span class="cv-guide-thought-dot2"></span>
             </div>
+
+            <Show when=move || bsod_active.get()>
+                <div
+                    class="cv-guide-bsod"
+                    role="alert"
+                    on:pointerdown=move |ev| {
+                        ev.stop_propagation();
+                        ev.prevent_default();
+                    }
+                    on:click=move |ev| {
+                        ev.stop_propagation();
+                        ev.prevent_default();
+                    }
+                >
+                    <div class="cv-guide-bsod-face">":("</div>
+                    <div class="cv-guide-bsod-title">"YOU PUSHED YOUR LUCK PAST THE LIMIT."</div>
+                    <div class="cv-guide-bsod-sub">
+                        "System temporarily frozen for 10 seconds due to excessive stick-figure poking..."
+                    </div>
+                </div>
+            </Show>
         </div>
     }
 }
