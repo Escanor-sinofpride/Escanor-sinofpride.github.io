@@ -1,3 +1,4 @@
+mod cv_guide;
 mod data;
 mod gh_sandbox;
 mod graph;
@@ -289,33 +290,11 @@ fn App() -> impl IntoView {
     let next_uid = RwSignal::new(40_usize);
     let cv_clean_mode = RwSignal::new(false);
     let waffle_isolated = RwSignal::new(true);
-    let clean_btn_ref = NodeRef::<leptos::html::Button>::new();
-    let cv_guide_step = RwSignal::new(0_u8);
-    let cv_guide_gen = RwSignal::new(0_usize);
+    let cv_guide_seq = RwSignal::new(0_usize);
     let cv_guide_shown_once = RwSignal::new(false);
-    let cv_step2_pos = RwSignal::new((0.0_f64, 0.0_f64, 0.0_f64));
-
-    let update_step2_pos = move || {
-        if let Some(btn) = clean_btn_ref.get_untracked() {
-            let el: &web_sys::Element = btn.as_ref();
-            let rect = el.get_bounding_client_rect();
-            if rect.width() > 0.0 && rect.height() > 0.0 {
-                let vw = web_sys::window()
-                    .and_then(|w| w.inner_width().ok())
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(1280.0);
-                let half_w = 122.0_f64;
-                let btn_cx = rect.left() + rect.width() * 0.5;
-                let clamped_cx = btn_cx.clamp(12.0 + half_w, (vw - 12.0 - half_w).max(12.0 + half_w));
-                let arrow_dx = (btn_cx - clamped_cx).clamp(-half_w + 18.0, half_w - 18.0);
-                cv_step2_pos.set((clamped_cx, rect.top(), arrow_dx));
-            }
-        }
-    };
 
     let dismiss_cv_guide = move || {
-        cv_guide_gen.update(|g| *g += 1);
-        cv_guide_step.set(0);
+        cv_guide_seq.set(0);
     };
 
     let start_cv_guide = move |force: bool| {
@@ -323,53 +302,8 @@ fn App() -> impl IntoView {
             return;
         }
         cv_guide_shown_once.set(true);
-        let next_gen = cv_guide_gen.get_untracked() + 1;
-        cv_guide_gen.set(next_gen);
-        cv_guide_step.set(1);
-
-        if let Some(win) = web_sys::window() {
-            let cb_fade1 = Closure::once(Box::new(move || {
-                if cv_guide_gen.get_untracked() == next_gen && cv_guide_step.get_untracked() == 1 {
-                    cv_guide_step.set(0);
-                }
-            }) as Box<dyn FnOnce()>);
-            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(cb_fade1.as_ref().unchecked_ref(), 7000);
-            cb_fade1.forget();
-
-            let cb_step2 = Closure::once(Box::new(move || {
-                if cv_guide_gen.get_untracked() == next_gen
-                    && story_stage.get_untracked() == StoryStage::Workspace
-                    && workspace_mode.get_untracked() == WorkspaceMode::MyCv
-                    && !cv_clean_mode.get_untracked()
-                {
-                    update_step2_pos();
-                    cv_guide_step.set(2);
-                }
-            }) as Box<dyn FnOnce()>);
-            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(cb_step2.as_ref().unchecked_ref(), 7300);
-            cb_step2.forget();
-
-            let cb_fade2 = Closure::once(Box::new(move || {
-                if cv_guide_gen.get_untracked() == next_gen && cv_guide_step.get_untracked() == 2 {
-                    cv_guide_step.set(0);
-                }
-            }) as Box<dyn FnOnce()>);
-            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(cb_fade2.as_ref().unchecked_ref(), 11300);
-            cb_fade2.forget();
-        }
+        cv_guide_seq.update(|s| *s = s.wrapping_add(1).max(1));
     };
-
-    {
-        let on_win_resize = Closure::<dyn FnMut()>::new(move || {
-            if cv_guide_step.get_untracked() == 2 {
-                update_step2_pos();
-            }
-        });
-        if let Some(win) = web_sys::window() {
-            let _ = win.add_event_listener_with_callback("resize", on_win_resize.as_ref().unchecked_ref());
-        }
-        on_win_resize.forget();
-    }
 
     let param_count = RwSignal::new(8.0_f64);
     let param_twist = RwSignal::new(0.35_f64);
@@ -2252,68 +2186,18 @@ fn App() -> impl IntoView {
                     }
                 })}
 
-                // MY CV 2-Step Onboarding Guide: Step 1 (Character + Cloud above bottom-left dots)
-                <div
-                    class=move || {
-                        let mut cls = if cv_guide_step.get() == 1 {
-                            "cv-guide-step1 is-visible".to_string()
-                        } else {
-                            "cv-guide-step1".to_string()
-                        };
-                        if active_model_pop.get().is_some() {
-                            cls.push_str(" has-popover");
-                        }
-                        cls
-                    }
-                    aria-hidden="true"
-                >
-                    <svg viewBox="0 0 218 196" width="218" height="196" fill="none">
-                        <path
-                            d="M 46 66 C 20 66 10 49 20 35 C 18 17 44 8 68 18 C 86 4 132 4 150 18 C 174 8 200 17 198 35 C 208 49 198 66 172 66 Z"
-                            fill="var(--bg-void)"
-                            stroke="currentColor"
-                            stroke-width="2.2"
-                            stroke-linejoin="round"
-                        />
-                        <text
-                            x="109"
-                            y="41"
-                            text-anchor="middle"
-                            dominant-baseline="central"
-                            fill="currentColor"
-                            stroke="none"
-                            style="font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;"
-                        >
-                            "Interact with Background"
-                        </text>
-                        <circle cx="94" cy="80" r="5.0" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.9" />
-                        <circle cx="84" cy="93" r="3.6" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.8" />
-                        <circle cx="76" cy="104" r="2.4" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.6" />
-                        <g stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-                            <line x1="68" y1="170" x2="56" y2="191" />
-                            <line x1="68" y1="170" x2="80" y2="191" />
-                            <line x1="68" y1="140" x2="68" y2="170" />
-                            <line x1="68" y1="147" x2="54" y2="162" />
-                            <line x1="68" y1="147" x2="94" y2="136" />
-                            <circle cx="68" cy="127" r="12" fill="var(--bg-void)" />
-                            <circle cx="64.5" cy="125" r="1.6" fill="currentColor" stroke="none" />
-                            <circle cx="71.5" cy="125" r="1.6" fill="currentColor" stroke="none" />
-                        </g>
-                    </svg>
-                </div>
-
-                // Step 2 (Callout centered above "Clean Everything" button)
-                <div
-                    class=move || if cv_guide_step.get() == 2 { "cv-guide-step2 is-visible" } else { "cv-guide-step2" }
-                    style=move || {
-                        let (cx, ty, adx) = cv_step2_pos.get();
-                        format!("--g2-x:{cx:.1}px;--g2-y:{ty:.1}px;--g2-adx:{adx:.1}px;")
-                    }
-                    aria-hidden="true"
-                >
-                    <span>"Click this to remove the script"</span>
-                    <span class="cv-guide-step2-arrow"></span>
-                </div>
+                // MY CV Choreographed Traverse Onboarding Sequence (Phase 0..4)
+                <cv_guide::CvOnboardingGuide
+                    visible=Signal::derive(move || {
+                        story_stage.get() == StoryStage::Workspace
+                            && workspace_mode.get() == WorkspaceMode::MyCv
+                            && !cv_clean_mode.get()
+                            && cv_guide_seq.get() > 0
+                    })
+                    run_seq=cv_guide_seq
+                    has_popover=Signal::derive(move || active_model_pop.get().is_some())
+                    reduced_motion=reduced_motion
+                />
             </Show>
 
             // Bottom-center Workspace Mode Switch (GH INTERFACE | MY CV)
@@ -3367,68 +3251,18 @@ fn App() -> impl IntoView {
                     }
                 })}
 
-                // MY CV 2-Step Onboarding Guide: Step 1 (Character + Cloud above bottom-left dots)
-                <div
-                    class=move || {
-                        let mut cls = if cv_guide_step.get() == 1 {
-                            "cv-guide-step1 is-visible".to_string()
-                        } else {
-                            "cv-guide-step1".to_string()
-                        };
-                        if active_model_pop.get().is_some() {
-                            cls.push_str(" has-popover");
-                        }
-                        cls
-                    }
-                    aria-hidden="true"
-                >
-                    <svg viewBox="0 0 218 196" width="218" height="196" fill="none">
-                        <path
-                            d="M 46 66 C 20 66 10 49 20 35 C 18 17 44 8 68 18 C 86 4 132 4 150 18 C 174 8 200 17 198 35 C 208 49 198 66 172 66 Z"
-                            fill="var(--bg-void)"
-                            stroke="currentColor"
-                            stroke-width="2.2"
-                            stroke-linejoin="round"
-                        />
-                        <text
-                            x="109"
-                            y="41"
-                            text-anchor="middle"
-                            dominant-baseline="central"
-                            fill="currentColor"
-                            stroke="none"
-                            style="font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;"
-                        >
-                            "Interact with Background"
-                        </text>
-                        <circle cx="94" cy="80" r="5.0" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.9" />
-                        <circle cx="84" cy="93" r="3.6" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.8" />
-                        <circle cx="76" cy="104" r="2.4" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.6" />
-                        <g stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-                            <line x1="68" y1="170" x2="56" y2="191" />
-                            <line x1="68" y1="170" x2="80" y2="191" />
-                            <line x1="68" y1="140" x2="68" y2="170" />
-                            <line x1="68" y1="147" x2="54" y2="162" />
-                            <line x1="68" y1="147" x2="94" y2="136" />
-                            <circle cx="68" cy="127" r="12" fill="var(--bg-void)" />
-                            <circle cx="64.5" cy="125" r="1.6" fill="currentColor" stroke="none" />
-                            <circle cx="71.5" cy="125" r="1.6" fill="currentColor" stroke="none" />
-                        </g>
-                    </svg>
-                </div>
-
-                // Step 2 (Callout centered above "Clean Everything" button)
-                <div
-                    class=move || if cv_guide_step.get() == 2 { "cv-guide-step2 is-visible" } else { "cv-guide-step2" }
-                    style=move || {
-                        let (cx, ty, adx) = cv_step2_pos.get();
-                        format!("--g2-x:{cx:.1}px;--g2-y:{ty:.1}px;--g2-adx:{adx:.1}px;")
-                    }
-                    aria-hidden="true"
-                >
-                    <span>"Click this to remove the script"</span>
-                    <span class="cv-guide-step2-arrow"></span>
-                </div>
+                // MY CV Choreographed Traverse Onboarding Sequence (Phase 0..4)
+                <cv_guide::CvOnboardingGuide
+                    visible=Signal::derive(move || {
+                        story_stage.get() == StoryStage::Workspace
+                            && workspace_mode.get() == WorkspaceMode::MyCv
+                            && !cv_clean_mode.get()
+                            && cv_guide_seq.get() > 0
+                    })
+                    run_seq=cv_guide_seq
+                    has_popover=Signal::derive(move || active_model_pop.get().is_some())
+                    reduced_motion=reduced_motion
+                />
             </Show>
 
             // Bottom HUD: GH INTERFACE shows Run Graph, Spawn All, Auto-Arrange; MY CV unchanged
@@ -3550,7 +3384,7 @@ fn App() -> impl IntoView {
                     </button>
                     <button class="hud-btn" on:click=move |_| { cv_clean_mode.set(false); fit_cv_req.update(|s| *s += 1); }>"Auto-Arrange"</button>
                     <button
-                        node_ref=clean_btn_ref
+                        attr:data-action="clean-toggle"
                         class=move || if cv_clean_mode.get() { "hud-btn is-active" } else { "hud-btn" }
                         on:click=move |_| {
                             dismiss_cv_guide();
