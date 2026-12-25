@@ -291,19 +291,27 @@ fn App() -> impl IntoView {
     let cv_clean_mode = RwSignal::new(false);
     let waffle_isolated = RwSignal::new(true);
     let cv_guide_seq = RwSignal::new(0_usize);
-    let cv_guide_shown_once = RwSignal::new(false);
 
     let dismiss_cv_guide = move || {
         cv_guide_seq.set(0);
     };
 
-    let start_cv_guide = move |force: bool| {
-        if !force && cv_guide_shown_once.get_untracked() {
-            return;
-        }
-        cv_guide_shown_once.set(true);
+    let start_cv_guide = move || {
         cv_guide_seq.update(|s| *s = s.wrapping_add(1).max(1));
     };
+
+    // Start traversal automatically every time view transitions into MY CV
+    Effect::new(move |prev: Option<(StoryStage, WorkspaceMode)>| {
+        let cur = (story_stage.get(), workspace_mode.get());
+        if cur == (StoryStage::Workspace, WorkspaceMode::MyCv)
+            && prev != Some((StoryStage::Workspace, WorkspaceMode::MyCv))
+        {
+            cv_guide_seq.update(|s| *s = s.wrapping_add(1).max(1));
+        } else if cur != (StoryStage::Workspace, WorkspaceMode::MyCv) {
+            cv_guide_seq.set(0);
+        }
+        cur
+    });
 
     let param_count = RwSignal::new(8.0_f64);
     let param_twist = RwSignal::new(0.35_f64);
@@ -1403,7 +1411,7 @@ fn App() -> impl IntoView {
             lightbox.set(None);
             wire_preview.set(None);
             if story_stage.get_untracked() == StoryStage::Workspace && workspace_mode.get_untracked() == WorkspaceMode::MyCv {
-                start_cv_guide(true);
+                start_cv_guide();
             }
             let vw = web_sys::window().and_then(|w| w.inner_width().ok()).and_then(|v| v.as_f64()).unwrap_or(1280.0);
             let vh = web_sys::window().and_then(|w| w.inner_height().ok()).and_then(|v| v.as_f64()).unwrap_or(720.0);
@@ -1632,7 +1640,6 @@ fn App() -> impl IntoView {
                             if three_inited.get_untracked() && waffle_isolated.get_untracked() {
                                 three_isolate_model("projects", param_count.get_untracked(), param_twist.get_untracked(), param_height.get_untracked());
                             }
-                            start_cv_guide(true);
                         } else {
                             dismiss_cv_guide();
                         }
@@ -1677,7 +1684,6 @@ fn App() -> impl IntoView {
                         on:pointerdown=move |ev| ev.stop_propagation()
                         on:click=move |_| {
                             dismiss_cv_guide();
-                            cv_guide_shown_once.set(false);
                             story_stage.set(StoryStage::Intro);
                         }
                     >
@@ -2185,19 +2191,6 @@ fn App() -> impl IntoView {
                         </div>
                     }
                 })}
-
-                // MY CV Choreographed Traverse Onboarding Sequence (Phase 0..4)
-                <cv_guide::CvOnboardingGuide
-                    visible=Signal::derive(move || {
-                        story_stage.get() == StoryStage::Workspace
-                            && workspace_mode.get() == WorkspaceMode::MyCv
-                            && !cv_clean_mode.get()
-                            && cv_guide_seq.get() > 0
-                    })
-                    run_seq=cv_guide_seq
-                    has_popover=Signal::derive(move || active_model_pop.get().is_some())
-                    reduced_motion=reduced_motion
-                />
             </Show>
 
             // Bottom-center Workspace Mode Switch (GH INTERFACE | MY CV)
@@ -2220,7 +2213,6 @@ fn App() -> impl IntoView {
                             if three_inited.get_untracked() && waffle_isolated.get_untracked() {
                                 three_isolate_model("projects", param_count.get_untracked(), param_twist.get_untracked(), param_height.get_untracked());
                             }
-                            start_cv_guide(false);
                         }
                     >
                         "MY CV"
