@@ -596,6 +596,7 @@ pub fn CvOnboardingGuide(
     let raf_cell: RafCell = Rc::new(RefCell::new(None));
     let last_ms_rc = Rc::new(RefCell::new(None::<f64>));
     let last_msg_rc = Rc::new(RefCell::new(String::new()));
+    let last_thought_rc = Rc::new(RefCell::new(false));
 
     {
         let raf_c = raf_cell.clone();
@@ -603,6 +604,7 @@ pub fn CvOnboardingGuide(
         let st_c = state_rc.clone();
         let last_ms_c = last_ms_rc.clone();
         let last_msg_c = last_msg_rc.clone();
+        let last_thought_c = last_thought_rc.clone();
         let raf_id_c = raf_id_arc.clone();
         let start_tid_c = start_timer_id_arc.clone();
         let start_fired_c = start_timer_fired_arc.clone();
@@ -701,17 +703,21 @@ pub fn CvOnboardingGuide(
             let mut msg: &'static str = "";
             let mut char_op = 1.0_f64;
             let mut bubble_op = 0.0_f64;
+            let mut is_thought = false;
             let mut pose = PoseMode::IdleCalm;
             let mut need_raf = true;
 
             match st.phase {
                 GuidePhase::AStartWait30s => {
-                    // Render immediately at 0s on CV side (never hide behind anchors_ready gate)
+                    // Render immediately at 0s on CV side with zoom thought/mind bubble
                     if st.anchors_ready && !st.positioned_cv {
                         st.positioned_cv = true;
                     }
                     st.cur_x = cv_start_x(&a);
                     st.cur_y = a.clean_btn.top;
+                    msg = "Tip: Hold Ctrl on your keyboard and scroll your mouse wheel to zoom in and out.";
+                    bubble_op = 1.0;
+                    is_thought = true;
                     pose = PoseMode::IdleCalm;
                     if start_fired_c.swap(false, Ordering::Relaxed) {
                         cancel_timer(&start_tid_c, &start_fired_c);
@@ -1018,10 +1024,23 @@ pub fn CvOnboardingGuide(
                         *last_m = msg.to_string();
                     }
                 }
+                let mut last_th = last_thought_c.borrow_mut();
+                if *last_th != is_thought {
+                    b_el.set_class_name(if is_thought {
+                        "cv-guide-bubble is-thought"
+                    } else {
+                        "cv-guide-bubble"
+                    });
+                    *last_th = is_thought;
+                }
                 let style = web_sys::HtmlElement::style(&b_el);
-                let half_w = 124.0_f64;
+                let half_w = if is_thought { 134.0_f64 } else { 124.0_f64 };
                 let bx = st.cur_x.clamp(12.0 + half_w, (a.vw - 12.0 - half_w).max(12.0 + half_w));
-                let by = (st.cur_y - 78.0).clamp(58.0, (a.vh - 20.0).max(58.0));
+                let by = if is_thought {
+                    (st.cur_y - 92.0).clamp(66.0, (a.vh - 28.0).max(66.0))
+                } else {
+                    (st.cur_y - 78.0).clamp(58.0, (a.vh - 20.0).max(58.0))
+                };
                 let adx = (st.cur_x - bx).clamp(-half_w + 18.0, half_w - 18.0);
                 let _ = style.set_property("--bx", &format!("{bx:.1}px"));
                 let _ = style.set_property("--by", &format!("{by:.1}px"));
@@ -1169,6 +1188,8 @@ pub fn CvOnboardingGuide(
             <div node_ref=bubble_ref class="cv-guide-bubble" style="opacity:0;">
                 <span node_ref=bubble_text_ref>""</span>
                 <span class="cv-guide-bubble-arrow"></span>
+                <span class="cv-guide-thought-dot1"></span>
+                <span class="cv-guide-thought-dot2"></span>
             </div>
         </div>
     }

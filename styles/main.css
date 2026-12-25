@@ -2891,6 +2891,44 @@ body {
   transform: translate3d(calc(-50% + var(--badx, 0px)), 0, 0) rotate(45deg);
 }
 
+.cv-guide-thought-dot1,
+.cv-guide-thought-dot2 {
+  display: none;
+  position: absolute;
+  left: 50%;
+  border-radius: 50%;
+  background: var(--bg-void);
+  border: 1.5px solid currentColor;
+  pointer-events: none;
+}
+
+.cv-guide-bubble.is-thought {
+  border-radius: 26px;
+  border-style: dashed;
+  padding: 10px 15px;
+  max-width: 268px;
+}
+
+.cv-guide-bubble.is-thought .cv-guide-bubble-arrow {
+  display: none;
+}
+
+.cv-guide-bubble.is-thought .cv-guide-thought-dot1 {
+  display: block;
+  bottom: -13px;
+  width: 9px;
+  height: 9px;
+  transform: translate3d(calc(-50% + var(--badx, 0px)), 0, 0);
+}
+
+.cv-guide-bubble.is-thought .cv-guide-thought-dot2 {
+  display: block;
+  bottom: -22px;
+  width: 5px;
+  height: 5px;
+  transform: translate3d(calc(-50% + var(--badx, 0px)), 0, 0);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cv-guide-bubble {
     transition: opacity 0.14s ease;
