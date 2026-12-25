@@ -172,7 +172,7 @@ pub fn CvOnboardingGuide(
     }
 
     let raf_cb: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
-    let last_ms = Rc::new(RefCell::new(0.0_f64));
+    let start_ms: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
 
     // Build rAF closure once; only runs while active
     {
@@ -181,21 +181,13 @@ pub fn CvOnboardingGuide(
         let raf_inner = raf_cb.clone();
         let raf_id_c = raf_id_rc.clone();
         let alive_c = alive_rc.clone();
-        let last_ms_c = last_ms.clone();
+        let start_ms_c = start_ms.clone();
 
         *raf_cb.borrow_mut() = Some(Closure::wrap(Box::new(move |now_ms: f64| {
             raf_id_c.store(0, Ordering::Relaxed);
             if !alive_c.load(Ordering::Relaxed) {
                 return;
             }
-
-            let prev = *last_ms_c.borrow();
-            let dt = if prev <= 0.0 {
-                0.016
-            } else {
-                ((now_ms - prev) / 1000.0).clamp(0.001, 0.05)
-            };
-            *last_ms_c.borrow_mut() = now_ms;
 
             let is_vis = visible.get_untracked();
             let mut st = st_r.borrow_mut();
@@ -210,8 +202,10 @@ pub fn CvOnboardingGuide(
                 st.retry_count = st.retry_count.saturating_add(1);
             }
 
-            st.elapsed += dt;
-            let t = st.elapsed;
+            // Record start_ms inside first rAF tick and compute elapsed wall-clock seconds
+            let s_ms = *start_ms_c.borrow_mut().get_or_insert(now_ms);
+            let t = ((now_ms - s_ms) / 1000.0).max(0.0);
+            st.elapsed = t;
             let a = anc.borrow().clone();
 
             if let Some(svg) = overlay_svg_ref.get_untracked() {
@@ -241,39 +235,8 @@ pub fn CvOnboardingGuide(
             );
             set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "d", &contour_d);
 
-            if reduced_motion {
-                if t >= 12.3 {
-                    st.active = false;
-                    set_attr(&root_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", "0");
-                    if let Some(s4) = step4_ref.get_untracked() {
-                        let _ = web_sys::HtmlElement::style(&s4).set_property("opacity", "0");
-                    }
-                    return;
-                }
-                set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", "0");
-                let show_char = t < 7.0;
-                let show_btn = t >= 7.3;
-                set_attr(&root_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", if show_char { "1" } else { "0" });
-                set_attr(&cloud_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", if show_char { "1" } else { "0" });
-                set_attr(&char_g_ref.get_untracked().map(|e| e.unchecked_into()), "transform", &format!("translate({x0:.1}, {y0:.1})"));
-                set_attr(&leg_l_ref.get_untracked().map(|e| e.unchecked_into()), "d", "M 0 -22 L -10 0");
-                set_attr(&leg_r_ref.get_untracked().map(|e| e.unchecked_into()), "d", "M 0 -22 L 10 0");
-                set_attr(&torso_ref.get_untracked().map(|e| e.unchecked_into()), "y1", "-48");
-                set_attr(&arm_l_ref.get_untracked().map(|e| e.unchecked_into()), "d", "M 0 -44 L -12 -28");
-                set_attr(&arm_r_ref.get_untracked().map(|e| e.unchecked_into()), "d", "M 0 -44 L 22 -52");
-                set_attr(&head_g_ref.get_untracked().map(|e| e.unchecked_into()), "transform", "translate(0, -60)");
-
-                if let Some(s4) = step4_ref.get_untracked() {
-                    let half_w = 122.0_f64;
-                    let cx = a.btn_cx.clamp(12.0 + half_w, (a.vw - 12.0 - half_w).max(12.0 + half_w));
-                    let adx = (a.btn_cx - cx).clamp(-half_w + 18.0, half_w - 18.0);
-                    let style = web_sys::HtmlElement::style(&s4);
-                    let _ = style.set_property("--g2-x", &format!("{cx:.1}px"));
-                    let _ = style.set_property("--g2-y", &format!("{:.1}px", a.btn_top));
-                    let _ = style.set_property("--g2-adx", &format!("{adx:.1}px"));
-                    let _ = style.set_property("opacity", if show_btn { "1" } else { "0" });
-                }
-            } else if t >= 18.2 {
+            // Always play visible 0.0s - 16.5s (+ 0.3s fade) traversal at 60fps
+            if t >= 16.8 {
                 st.active = false;
                 set_attr(&root_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", "0");
                 if let Some(s4) = step4_ref.get_untracked() {
@@ -282,62 +245,63 @@ pub fn CvOnboardingGuide(
                 return;
             } else {
                 let fade_in = (t / 0.25).clamp(0.0, 1.0);
-                let fade_out = ((18.2 - t) / 0.35).clamp(0.0, 1.0);
+                let fade_out = ((16.8 - t) / 0.30).clamp(0.0, 1.0);
                 let root_op = fade_in.min(fade_out);
                 set_attr(&root_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{root_op:.2}"));
 
-                let cloud_op = if t < 7.0 {
+                let cloud_op = if t < 3.5 {
                     (t / 0.25).clamp(0.0, 1.0)
-                } else if t < 7.28 {
-                    (1.0 - (t - 7.0) / 0.28).clamp(0.0, 1.0)
+                } else if t < 3.78 {
+                    (1.0 - (t - 3.5) / 0.28).clamp(0.0, 1.0)
                 } else {
                     0.0
                 };
                 set_attr(&cloud_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{cloud_op:.2}"));
 
-                let contour_op = if t >= 7.2 && t < 13.0 {
-                    ((t - 7.2) / 0.35).clamp(0.0, 0.34)
-                } else if t >= 13.0 && t < 13.6 {
-                    (0.34 * (1.0 - (t - 13.0) / 0.6)).max(0.0)
+                let contour_op = if t >= 3.7 && t < 11.5 {
+                    ((t - 3.7) / 0.35).clamp(0.0, 0.36)
+                } else if t >= 11.5 && t < 12.1 {
+                    (0.36 * (1.0 - (t - 11.5) / 0.6)).max(0.0)
                 } else {
                     0.0
                 };
                 set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{contour_op:.2}"));
 
-                let (px, py, mode, phase) = if t < 7.0 {
-                    (x0, y0, 0_u8, t)
-                } else if t < 8.1 {
-                    let u = ease_in_out((t - 7.0) / 1.1);
-                    (lerp(x0, x1, u), lerp(y0, yf, u), 1, (t - 7.0) * 15.0)
-                } else if t < 8.8 {
-                    let u = (t - 8.1) / 0.7;
-                    let arc = -46.0 * (u * std::f64::consts::PI).sin();
-                    (lerp(x1, x2, u), lerp(yf, y2, u) + arc, 2, u)
-                } else if t < 9.8 {
-                    let u = ease_in_out((t - 8.8) / 1.0);
-                    (lerp(x2, x3, u), lerp(y2, y3, u), 3, (t - 8.8) * 11.0)
-                } else if t < 10.7 {
-                    let u = ease_out_quad((t - 9.8) / 0.9);
-                    (lerp(x3, x4, u), lerp(y3, y4, u), 4, u)
-                } else if t < 11.4 {
-                    let u = (t - 10.7) / 0.7;
+                let (px, py, mode, phase) = if t < 3.5 {
+                    (x0, y0, 0_u8, t) // Phase 0 (0..3.5s): Stand above bottom-left dots + cloud
+                } else if t < 5.0 {
+                    let u = ease_in_out((t - 3.5) / 1.5);
+                    (lerp(x0, x1, u), lerp(y0, yf, u), 1, (t - 3.5) * 14.0) // Phase 1a (3.5..5.0s): Sprint right along floor
+                } else if t < 6.0 {
+                    let u = (t - 5.0) / 1.0;
+                    let arc = -48.0 * (u * std::f64::consts::PI).sin();
+                    (lerp(x1, x2, u), lerp(yf, y2, u) + arc, 2, u) // Phase 1b (5.0..6.0s): Arc jump to lower ledge
+                } else if t < 7.4 {
+                    let u = ease_in_out((t - 6.0) / 1.4);
+                    (lerp(x2, x3, u), lerp(y2, y3, u), 3, (t - 6.0) * 10.0) // Phase 2a (6.0..7.4s): Climb 1
+                } else if t < 8.4 {
+                    let u = ease_out_quad((t - 7.4) / 1.0);
+                    (lerp(x3, x4, u), lerp(y3, y4, u), 4, u) // Phase 2b (7.4..8.4s): Slope slide down
+                } else if t < 9.2 {
+                    let u = (t - 8.4) / 0.8;
                     let arc = -28.0 * (u * std::f64::consts::PI).sin();
-                    (lerp(x4, x5, u), lerp(y4, yf, u) + arc, 2, u)
-                } else if t < 12.2 {
-                    let u = ease_in_out((t - 11.4) / 0.8);
-                    (lerp(x5, x6, u), lerp(yf, y6, u), 3, (t - 11.4) * 11.0)
-                } else if t < 13.0 {
-                    let u = (t - 12.2) / 0.8;
+                    (lerp(x4, x5, u), lerp(y4, yf, u) + arc, 2, u) // Phase 2c (8.4..9.2s): Hop back to floor
+                } else if t < 10.6 {
+                    let u = ease_in_out((t - 9.2) / 1.4);
+                    (lerp(x5, x6, u), lerp(yf, y6, u), 3, (t - 9.2) * 10.0) // Phase 3a (9.2..10.6s): Shorter climb 2
+                } else if t < 11.5 {
+                    let u = (t - 10.6) / 0.9;
                     let arc = -30.0 * (u * std::f64::consts::PI).sin();
-                    (lerp(x6, x7, u), lerp(y6, yf, u) + arc, 2, u)
+                    (lerp(x6, x7, u), lerp(y6, yf, u) + arc, 2, u) // Phase 3b (10.6..11.5s): Final hop beside "Clean Everything"
                 } else {
-                    (x7, yf, 5, t - 13.0)
+                    (x7, yf, 5, t - 11.5) // Phase 4 (11.5..16.5s): Point at button + callout
                 };
 
+                let amp = if reduced_motion { 0.45 } else { 1.0 };
                 let (lean, bob, leg_l_d, leg_r_d, arm_l_d, arm_r_d) = match mode {
                     0 => {
-                        let br = (phase * 2.3).sin() * 1.8;
-                        let sw = (phase * 2.8).sin() * 4.0;
+                        let br = (phase * 2.3).sin() * 1.8 * amp;
+                        let sw = (phase * 2.8).sin() * 4.0 * amp;
                         (
                             0.0,
                             br,
@@ -395,9 +359,9 @@ pub fn CvOnboardingGuide(
                     ),
                     _ => {
                         let settle = if phase < 0.25 {
-                            (phase / 0.25 * std::f64::consts::PI).sin() * 4.0
+                            (phase / 0.25 * std::f64::consts::PI).sin() * 4.0 * amp
                         } else {
-                            (phase * 2.5).sin() * 1.4
+                            (phase * 2.5).sin() * 1.4 * amp
                         };
                         (
                             2.0,
@@ -427,7 +391,7 @@ pub fn CvOnboardingGuide(
                     "transform",
                     &format!("translate({:.1}, {:.1})", lean * 1.15, -59.0 + bob),
                 );
-                if t < 7.35 {
+                if t < 3.85 {
                     set_attr(
                         &cloud_g_ref.get_untracked().map(|e| e.unchecked_into()),
                         "transform",
@@ -439,7 +403,7 @@ pub fn CvOnboardingGuide(
                     let half_w = 122.0_f64;
                     let cx = a.btn_cx.clamp(12.0 + half_w, (a.vw - 12.0 - half_w).max(12.0 + half_w));
                     let adx = (a.btn_cx - cx).clamp(-half_w + 18.0, half_w - 18.0);
-                    let show_step4 = t >= 13.0 && t < 18.0;
+                    let show_step4 = t >= 11.5 && t < 16.5;
                     let style = web_sys::HtmlElement::style(&s4);
                     let _ = style.set_property("--g2-x", &format!("{cx:.1}px"));
                     let _ = style.set_property("--g2-y", &format!("{:.1}px", a.btn_top));
@@ -474,7 +438,7 @@ pub fn CvOnboardingGuide(
         let st_r = state_rc.clone();
         let raf_c = raf_cb.clone();
         let raf_id_c = raf_id_rc.clone();
-        let last_ms_c = last_ms.clone();
+        let start_ms_c = start_ms.clone();
         move |_| {
             let seq = run_seq.get();
             let vis = visible.get();
@@ -484,6 +448,7 @@ pub fn CvOnboardingGuide(
             if !vis || seq == 0 {
                 st.active = false;
                 st.last_seq = 0;
+                *start_ms_c.borrow_mut() = None;
                 let id = raf_id_c.swap(0, Ordering::Relaxed);
                 if id != 0 {
                     if let Some(win) = web_sys::window() {
@@ -508,7 +473,7 @@ pub fn CvOnboardingGuide(
                 st.last_seq = seq;
                 st.elapsed = 0.0;
                 st.active = true;
-                *last_ms_c.borrow_mut() = 0.0;
+                *start_ms_c.borrow_mut() = None;
 
                 let old_id = raf_id_c.swap(0, Ordering::Relaxed);
                 if old_id != 0 {
