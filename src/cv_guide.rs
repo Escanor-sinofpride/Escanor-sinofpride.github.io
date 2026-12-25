@@ -9,7 +9,7 @@ use wasm_bindgen::JsCast;
 
 const SPEED_PX_PER_SEC: f64 = 160.0;
 const START_WAIT_MS: i32 = 30_000;
-const IDLE_REAPPEAR_MS: i32 = 60_000;
+const RETURN_WAIT_MS: i32 = 26_000;
 
 thread_local! {
     static ACTIVE_RESIZE_CB: RefCell<Option<Closure<dyn FnMut()>>> = RefCell::new(None);
@@ -335,8 +335,8 @@ enum GuidePhase {
     // Phase B: Climb down -> floor run -> climb/walk/drop GH/CV -> walk left -> climb up model controls -> Msg
     BTraverseToModelControls,
     BModelControlsMsg,
-    // Phase C: 60s break -> resume from left-side buttons -> climb down -> walk back -> climb GH INTERFACE -> prompts
-    CWait60s,
+    // Phase C: 30s return walk -> resume from left-side buttons -> climb down -> walk back -> climb GH INTERFACE -> prompts
+    CWaitReturn,
     CReturnToGh,
     CPromptTryMore,
     CPromptClickHere,
@@ -688,8 +688,8 @@ pub fn CvOnboardingGuide(
                 }
             }
 
-            // Phase C trigger: 60s break elapsed -> resume from left-side buttons and climb down back to GH INTERFACE
-            if !gh_now && st.phase == GuidePhase::CWait60s && idle_fired_c.swap(false, Ordering::Relaxed) {
+            // Phase C trigger: 30s return timer elapsed -> climb down from left-side buttons back to GH INTERFACE
+            if !gh_now && st.phase == GuidePhase::CWaitReturn && idle_fired_c.swap(false, Ordering::Relaxed) {
                 cancel_timer(&idle_tid_c, &idle_fired_c);
                 let (fresh_a, _) = measure_anchors(pop_now, gh_now);
                 *anc_c.borrow_mut() = fresh_a.clone();
@@ -821,14 +821,16 @@ pub fn CvOnboardingGuide(
                     bubble_op = 1.0;
                     pose = PoseMode::PointAt(a.model_btn.cx(), a.model_btn.cy());
                     if st.phase_t >= 4.5 {
-                        st.phase = GuidePhase::CWait60s;
+                        st.phase = GuidePhase::CWaitReturn;
                         st.phase_t = 0.0;
-                        schedule_timer(IDLE_REAPPEAR_MS, &idle_tid_c, &idle_fired_c, &alive_c);
+                        schedule_timer(RETURN_WAIT_MS, &idle_tid_c, &idle_fired_c, &alive_c);
                     }
                 }
-                GuidePhase::CWait60s => {
-                    char_op = 0.0;
+                GuidePhase::CWaitReturn => {
+                    st.cur_x = a.dock1.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                    st.cur_y = a.model_btn.top;
                     bubble_op = 0.0;
+                    pose = PoseMode::IdleCalm;
                 }
                 GuidePhase::CReturnToGh => {
                     if let Some((nx, ny, pm, done)) = advance_segments(&mut st, dt) {
