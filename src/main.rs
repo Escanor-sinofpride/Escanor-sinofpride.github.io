@@ -333,7 +333,7 @@ fn App() -> impl IntoView {
                     cv_guide_step.set(0);
                 }
             }) as Box<dyn FnOnce()>);
-            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(cb_fade1.as_ref().unchecked_ref(), 3500);
+            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(cb_fade1.as_ref().unchecked_ref(), 7000);
             cb_fade1.forget();
 
             let cb_step2 = Closure::once(Box::new(move || {
@@ -346,7 +346,7 @@ fn App() -> impl IntoView {
                     cv_guide_step.set(2);
                 }
             }) as Box<dyn FnOnce()>);
-            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(cb_step2.as_ref().unchecked_ref(), 3800);
+            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(cb_step2.as_ref().unchecked_ref(), 7300);
             cb_step2.forget();
 
             let cb_fade2 = Closure::once(Box::new(move || {
@@ -354,7 +354,7 @@ fn App() -> impl IntoView {
                     cv_guide_step.set(0);
                 }
             }) as Box<dyn FnOnce()>);
-            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(cb_fade2.as_ref().unchecked_ref(), 7800);
+            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(cb_fade2.as_ref().unchecked_ref(), 11300);
             cb_fade2.forget();
         }
     };
