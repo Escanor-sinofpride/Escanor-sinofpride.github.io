@@ -2598,21 +2598,21 @@ body {
 
 /* Stacked Bottom Bar when 3 groups don't fit on 1 row (tablet, Android landscape, phone) */
 @media (max-width: 1359px) {
+  .mode-switch-dock {
+    bottom: max(10px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+  }
   .bottom-hud {
     left: max(12px, env(safe-area-inset-left));
     right: max(12px, env(safe-area-inset-right));
-    bottom: max(10px, env(safe-area-inset-bottom));
+    bottom: calc(56px + env(safe-area-inset-bottom));
     margin: 0 auto;
     width: fit-content;
     max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
     flex-wrap: wrap;
     justify-content: center;
     overflow-x: visible;
-  }
-  .mode-switch-dock {
-    bottom: calc(60px + env(safe-area-inset-bottom));
-    left: 50%;
-    transform: translateX(-50%);
   }
   .hud-group {
     flex-wrap: wrap;

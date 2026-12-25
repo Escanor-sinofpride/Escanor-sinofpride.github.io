@@ -202,40 +202,17 @@ pub fn effective_node_height(node: &PatchNode) -> f64 {
     }
 }
 
-pub fn port_world_pos(key: &str, cam: CameraState) -> Option<(f64, f64)> {
-    let doc = web_sys::window()?.document()?;
-    let dot = doc
-        .query_selector(&format!("[data-port=\"{key}\"]"))
-        .ok()??;
-    let r = dot.get_bounding_client_rect();
-    if r.width() <= 0.0 && r.height() <= 0.0 {
-        return None;
-    }
-    let (c_left, c_top) = doc
-        .query_selector(".graph-canvas")
-        .ok()
-        .flatten()
-        .map(|c| {
-            let cr = c.get_bounding_client_rect();
-            (cr.left(), cr.top())
-        })
-        .unwrap_or((0.0, 0.0));
-    let sx = r.left() + r.width() / 2.0 - c_left;
-    let sy = r.top() + r.height() / 2.0 - c_top;
-    Some((
-        (sx - cam.pan_x) / cam.zoom.max(0.1),
-        (sy - cam.pan_y) / cam.zoom.max(0.1),
-    ))
-}
-
-pub fn cv_port_key(node: &PatchNode, is_output: bool, port_idx: usize) -> Option<String> {
-    let port = if is_output {
-        node.outputs.get(port_idx)?
+pub fn port_position(node: &PatchNode, is_output: bool, port_idx: usize) -> (f64, f64) {
+    let x = if is_output {
+        node.x + node.width
     } else {
-        node.inputs.get(port_idx)?
+        node.x
     };
-    let dir = if is_output { "out" } else { "in" };
-    Some(format!("{}:{}:{}", node.id, dir, port.label))
+    let eff_h = effective_node_height(node);
+    let rail_h = port_rail_height(node);
+    let rail_top = node.y + eff_h - rail_h;
+    let y = rail_top + 8.0 + (port_idx as f64) * 22.0 + 11.0;
+    (x, y)
 }
 
 #[inline]
@@ -244,19 +221,54 @@ pub fn cubic_bezier(p0: f64, p1: f64, p2: f64, p3: f64, t: f64) -> f64 {
     u * u * u * p0 + 3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t * p3
 }
 
+pub fn dom_cv_port_world_pos(
+    node: &PatchNode,
+    is_output: bool,
+    port_idx: usize,
+    cam: CameraState,
+) -> (f64, f64) {
+    if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+        let sel = format!(
+            "[data-cv-port='{}:{}:{}']",
+            node.id,
+            if is_output { 1 } else { 0 },
+            port_idx
+        );
+        if let Ok(Some(el)) = doc.query_selector(&sel) {
+            let r = el.get_bounding_client_rect();
+            if r.width() > 0.0 {
+                let (c_left, c_top) = doc
+                    .query_selector(".graph-canvas")
+                    .ok()
+                    .flatten()
+                    .map(|c| {
+                        let cr = c.get_bounding_client_rect();
+                        (cr.left(), cr.top())
+                    })
+                    .unwrap_or((0.0, 0.0));
+                let sx = r.left() + r.width() * 0.5 - c_left;
+                let sy = r.top() + r.height() * 0.5 - c_top;
+                return (
+                    (sx - cam.pan_x) / cam.zoom.max(0.1),
+                    (sy - cam.pan_y) / cam.zoom.max(0.1),
+                );
+            }
+        }
+    }
+    port_position(node, is_output, port_idx)
+}
+
 pub fn edge_control_points_live(
     from_node: &PatchNode,
     from_port: usize,
     to_node: &PatchNode,
     to_port: usize,
     cam: CameraState,
-) -> Option<(f64, f64, f64, f64, f64, f64, f64, f64)> {
-    let k0 = cv_port_key(from_node, true, from_port)?;
-    let k3 = cv_port_key(to_node, false, to_port)?;
-    let (x0, y0) = port_world_pos(&k0, cam)?;
-    let (x3, y3) = port_world_pos(&k3, cam)?;
+) -> (f64, f64, f64, f64, f64, f64, f64, f64) {
+    let (x0, y0) = dom_cv_port_world_pos(from_node, true, from_port, cam);
+    let (x3, y3) = dom_cv_port_world_pos(to_node, false, to_port, cam);
     let dx = ((x3 - x0).abs() * 0.52).max(65.0);
-    Some((x0, y0, x0 + dx, y0, x3 - dx, y3, x3, y3))
+    (x0, y0, x0 + dx, y0, x3 - dx, y3, x3, y3)
 }
 
 pub fn hit_test_edge(
@@ -276,11 +288,8 @@ pub fn hit_test_edge(
         ) else {
             continue;
         };
-        let Some((x0, y0, x1, y1, x2, y2, x3, y3)) =
-            edge_control_points_live(fn_node, edge.from_port, tn_node, edge.to_port, camera)
-        else {
-            continue;
-        };
+        let (x0, y0, x1, y1, x2, y2, x3, y3) =
+            edge_control_points_live(fn_node, edge.from_port, tn_node, edge.to_port, camera);
 
         for s in 0..=24 {
             let t = s as f64 / 24.0;
@@ -343,37 +352,36 @@ pub fn draw_graph_canvas(
     // Animated ghost wire on first load when no edges are connected
     if edges.is_empty() && wire_preview.is_none() {
         if let (Some(cv), Some(rv)) = (node_map.get("CV_SOURCE"), node_map.get("RESULT_VIEWER_1")) {
-            if let Some((x0, y0, x1, y1, x2, y2, x3, y3)) = edge_control_points_live(cv, 1, rv, 0, camera) {
-                let pulse = if reduced_motion {
-                    0.65
-                } else {
-                    0.35 + 0.45 * (time_sec * 2.4).sin().abs()
-                };
-                ctx.set_stroke_style_str(if is_light { "#0284c7" } else { "#38bdf8" });
-                ctx.set_global_alpha(pulse);
-                ctx.set_line_width(2.0);
-                let gd = js_sys::Array::new();
-                gd.push(&7.0.into());
-                gd.push(&5.0.into());
-                let _ = ctx.set_line_dash(&gd);
-                if !reduced_motion {
-                    ctx.set_line_dash_offset(-time_sec * 28.0);
-                }
-                ctx.begin_path();
-                ctx.move_to(x0, y0);
-                ctx.bezier_curve_to(x1, y1, x2, y2, x3, y3);
-                ctx.stroke();
-                let _ = ctx.set_line_dash(&js_sys::Array::new());
-                ctx.set_line_dash_offset(0.0);
-
-                // "Drag to connect" label at midpoint
-                let mx = cubic_bezier(x0, x1, x2, x3, 0.5);
-                let my = cubic_bezier(y0, y1, y2, y3, 0.5) - 12.0;
-                ctx.set_global_alpha(0.92);
-                ctx.set_font("600 12px 'JetBrains Mono', monospace");
-                ctx.set_fill_style_str(if is_light { "#0284c7" } else { "#7dd3fc" });
-                let _ = ctx.fill_text("Drag to connect →", mx - 62.0, my);
+            let (x0, y0, x1, y1, x2, y2, x3, y3) = edge_control_points_live(cv, 1, rv, 0, camera);
+            let pulse = if reduced_motion {
+                0.65
+            } else {
+                0.35 + 0.45 * (time_sec * 2.4).sin().abs()
+            };
+            ctx.set_stroke_style_str(if is_light { "#0284c7" } else { "#38bdf8" });
+            ctx.set_global_alpha(pulse);
+            ctx.set_line_width(2.0);
+            let gd = js_sys::Array::new();
+            gd.push(&7.0.into());
+            gd.push(&5.0.into());
+            let _ = ctx.set_line_dash(&gd);
+            if !reduced_motion {
+                ctx.set_line_dash_offset(-time_sec * 28.0);
             }
+            ctx.begin_path();
+            ctx.move_to(x0, y0);
+            ctx.bezier_curve_to(x1, y1, x2, y2, x3, y3);
+            ctx.stroke();
+            let _ = ctx.set_line_dash(&js_sys::Array::new());
+            ctx.set_line_dash_offset(0.0);
+
+            // "Drag to connect" label at midpoint
+            let mx = cubic_bezier(x0, x1, x2, x3, 0.5);
+            let my = cubic_bezier(y0, y1, y2, y3, 0.5) - 12.0;
+            ctx.set_global_alpha(0.92);
+            ctx.set_font("600 12px 'JetBrains Mono', monospace");
+            ctx.set_fill_style_str(if is_light { "#0284c7" } else { "#7dd3fc" });
+            let _ = ctx.fill_text("Drag to connect →", mx - 62.0, my);
         }
     }
 
@@ -385,11 +393,8 @@ pub fn draw_graph_canvas(
         ) else {
             continue;
         };
-        let Some((x0, y0, x1, y1, x2, y2, x3, y3)) =
-            edge_control_points_live(fn_node, edge.from_port, tn_node, edge.to_port, camera)
-        else {
-            continue;
-        };
+        let (x0, y0, x1, y1, x2, y2, x3, y3) =
+            edge_control_points_live(fn_node, edge.from_port, tn_node, edge.to_port, camera);
 
         let traced = is_edge_traced(edge, hovered_node, traced_nodes);
         let color = edge.port_type.color(is_light);

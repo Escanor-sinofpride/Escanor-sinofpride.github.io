@@ -27,8 +27,6 @@ features = [
   "TouchList",
   "Touch",
   "DomRect",
-  "ResizeObserver",
-  "NodeList",
   "Performance",
   "MediaQueryList",
   "CssStyleDeclaration",
