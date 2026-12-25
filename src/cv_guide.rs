@@ -13,7 +13,6 @@ const IDLE_REAPPEAR_MS: i32 = 60_000;
 
 thread_local! {
     static ACTIVE_RESIZE_CB: RefCell<Option<Closure<dyn FnMut()>>> = RefCell::new(None);
-    static ACTIVE_CLICK_CB: RefCell<Option<Closure<dyn FnMut(web_sys::Event)>>> = RefCell::new(None);
 }
 
 fn cleanup_dom_listeners() {
@@ -23,13 +22,6 @@ fn cleanup_dom_listeners() {
                 let _ = win.remove_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
             }
         });
-        if let Some(doc) = win.document() {
-            ACTIVE_CLICK_CB.with(|cell| {
-                if let Some(cb) = cell.borrow_mut().take() {
-                    let _ = doc.remove_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
-                }
-            });
-        }
     }
 }
 
@@ -55,11 +47,13 @@ struct TravAnchor {
     dock1: BarRect,
     model_btn: BarRect,
     switch_bar: BarRect,
-    switch_top: f64, // Strict top edge (rect.top) of GH/CV buttons
+    switch_top: f64,
     gh_btn: BarRect,
     cv_btn: BarRect,
     right_bar: BarRect,
     clean_btn: BarRect,
+    gh_right_bar: BarRect,
+    gh_right_top: f64,
     scripts_target_x: f64,
     scripts_target_y: f64,
     ball_x: f64,
@@ -80,8 +74,10 @@ impl Default for TravAnchor {
             cv_btn: BarRect { left: 642.0, top: 748.0, right: 746.0, bottom: 782.0 },
             right_bar: BarRect { left: 820.0, top: 742.0, right: 1264.0, bottom: 786.0 },
             clean_btn: BarRect { left: 1050.0, top: 748.0, right: 1170.0, bottom: 780.0 },
+            gh_right_bar: BarRect { left: 940.0, top: 742.0, right: 1264.0, bottom: 786.0 },
+            gh_right_top: 748.0,
             scripts_target_x: 1150.0,
-            scripts_target_y: 120.0,
+            scripts_target_y: 160.0,
             ball_x: 640.0,
             ball_y: 360.0,
             floor_y: 786.0,
@@ -120,7 +116,6 @@ fn measure_anchors(has_popover: bool, is_gh: bool) -> (TravAnchor, bool) {
         return (a, false);
     };
 
-    // Match layer rect so SVG coordinate space is 1:1 with getBoundingClientRect()
     if let Some(layer) = query_rect(&doc, ".cv-guide-layer") {
         a.vw = layer.right - layer.left;
         a.vh = layer.bottom - layer.top;
@@ -169,8 +164,15 @@ fn measure_anchors(has_popover: bool, is_gh: bool) -> (TravAnchor, bool) {
         right: (a.right_bar.right - 95.0).max(a.right_bar.left + 140.0),
         bottom: a.right_bar.bottom - 6.0,
     };
-    a.scripts_target_x = a.vw * 0.5;
-    a.scripts_target_y = 90.0;
+    a.gh_right_bar = BarRect {
+        left: (a.vw - 340.0).max(a.switch_bar.right + 24.0),
+        top: (a.vh - 56.0).max(160.0),
+        right: (a.vw - 16.0).max(300.0),
+        bottom: (a.vh - 14.0).max(196.0),
+    };
+    a.gh_right_top = a.gh_right_bar.top + 6.0;
+    a.scripts_target_x = (a.vw - 120.0).max(a.vw * 0.5);
+    a.scripts_target_y = 140.0;
     a.ball_x = a.vw * 0.50;
     a.ball_y = a.vh * 0.45;
     a.floor_y = (a.vh - 14.0).max(200.0);
@@ -221,7 +223,6 @@ fn measure_anchors(has_popover: bool, is_gh: bool) -> (TravAnchor, bool) {
             bottom: a.switch_bar.bottom - 4.0,
         };
     }
-    // Strictly snap to button rect.top
     a.switch_top = a.gh_btn.top.min(a.cv_btn.top);
 
     let mut right_ok = false;
@@ -252,9 +253,20 @@ fn measure_anchors(has_popover: bool, is_gh: bool) -> (TravAnchor, bool) {
         }
     }
 
+    let mut gh_right_ok = false;
+    if let Some(gr) = query_rect(&doc, "[data-action=\"gh-right-hud\"]") {
+        a.gh_right_bar = gr;
+        gh_right_ok = true;
+        if let Some(btn_r) = query_rect(&doc, "[data-action=\"gh-right-hud\"] button") {
+            a.gh_right_top = btn_r.top;
+        } else {
+            a.gh_right_top = a.gh_right_bar.top + 6.0;
+        }
+    }
+
     if let Some(r) = query_rect(&doc, ".gh-templates-dock") {
         a.scripts_target_x = r.cx();
-        a.scripts_target_y = (r.top + r.bottom) * 0.35;
+        a.scripts_target_y = (r.top + r.bottom) * 0.40;
     } else if let Some(r) = query_rect(&doc, ".gh-ribbon") {
         a.scripts_target_x = r.cx();
         a.scripts_target_y = r.cy();
@@ -265,12 +277,16 @@ fn measure_anchors(has_popover: bool, is_gh: bool) -> (TravAnchor, bool) {
         a.ball_y = r.top + (r.bottom - r.top) * 0.45;
     }
 
-    // Strict floor plane aligned to the bottom baseline of the bottom bars
-    let max_bottom = a.dock1.bottom.max(a.switch_bar.bottom).max(a.right_bar.bottom);
+    // Strict floor plane aligned to visible bars
+    let max_bottom = if is_gh {
+        a.switch_bar.bottom.max(a.gh_right_bar.bottom)
+    } else {
+        a.dock1.bottom.max(a.switch_bar.bottom).max(a.right_bar.bottom)
+    };
     a.floor_y = max_bottom.clamp(180.0, a.vh - 4.0);
 
     let ready = if is_gh {
-        switch_ok
+        switch_ok && gh_right_ok
     } else {
         dock_ok && switch_ok && right_ok
     };
@@ -310,27 +326,29 @@ impl Segment {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum GuidePhase {
-    // Phase A: Walk In -> 30s Idle -> Opening Msg -> Prompt & Walk to Clean Everything
-    AWalkIn,
-    AWait30s,
+    // Phase A: Start on CV side by Clean Everything -> 30s idle -> Opening Msg -> Prompt & walk to Clean Everything
+    AStartWait30s,
     AOpeningMsg,
     APromptCleanMsg,
     AWalkToClean,
     APauseOnClean,
-    // Phase B: Climb & drop across GH/CV bar -> Walk to bottom-left model controls
+    // Phase B: Climb down -> floor run -> climb/walk/drop GH/CV -> walk left -> climb up model controls -> Msg
     BTraverseToModelControls,
     BModelControlsMsg,
-    // Phase C: First user click on bottom-left model controls
-    CReactRun,
-    CReactHold,
-    // Phase D: 60s idle reappearance standing directly on GH INTERFACE ("Click here." -> "If you want to try more.")
-    DIdle60s,
-    DClickHereMsg,
-    DTryMoreMsg,
-    // Phase E: GH INTERFACE clicked -> Orange ball prompt -> 4 escalating in-place jumps above button -> "Above there are scripts—you can try them."
-    EBallGuide,
+    // Phase C: 60s break -> resume from left-side buttons -> climb down -> walk back -> climb GH INTERFACE -> prompts
+    CWait60s,
+    CReturnToGh,
+    CPromptTryMore,
+    CPromptClickHere,
+    // Phase D: GH INTERFACE clicked -> orange ball prompt -> user moves ball -> "Good." (3.5s) -> "Now you can explore how it works."
+    DBallPrompt,
+    DBallGood,
+    DBallExplore,
+    // Phase E: Climb down -> move right -> climb right-side buttons -> 4 escalating jumps -> final two-line scripts dialogue
+    EMoveToRightHud,
     EEscalatingJumps,
-    EFinalScripts,
+    EFinalAbove1,
+    EFinalAbove2,
     Finished,
 }
 
@@ -349,7 +367,7 @@ struct GuideState {
     last_seq: usize,
     last_is_gh: bool,
     active: bool,
-    walk_in_built: bool,
+    positioned_cv: bool,
     phase: GuidePhase,
     phase_t: f64,
     segs: Vec<Segment>,
@@ -357,9 +375,7 @@ struct GuideState {
     seg_t: f64,
     cur_x: f64,
     cur_y: f64,
-    reacted_to_click: bool,
-    click_tx: f64,
-    click_ty: f64,
+    init_ball_pos: (f64, f64, f64),
     anchors_ready: bool,
     retry_count: u8,
 }
@@ -370,17 +386,15 @@ impl Default for GuideState {
             last_seq: 0,
             last_is_gh: false,
             active: false,
-            walk_in_built: false,
+            positioned_cv: false,
             phase: GuidePhase::Finished,
             phase_t: 0.0,
             segs: Vec::new(),
             seg_idx: 0,
             seg_t: 0.0,
-            cur_x: 1120.0,
+            cur_x: 1020.0,
             cur_y: 748.0,
-            reacted_to_click: false,
-            click_tx: 60.0,
-            click_ty: 750.0,
+            init_ball_pos: (0.8, 0.18, 0.4),
             anchors_ready: false,
             retry_count: 0,
         }
@@ -396,20 +410,10 @@ fn smoothstep(t: f64) -> f64 {
     x * x * (3.0 - 2.0 * x)
 }
 
-fn build_a_walk_in(a: &TravAnchor) -> (f64, f64, Vec<Segment>) {
-    let start_x = a.vw + 18.0;
-    let start_y = a.floor_y;
-    let edge_x = (a.right_bar.right - 8.0).clamp(40.0, a.vw - 12.0);
-    let stop_x = (a.clean_btn.left - 34.0)
+fn cv_start_x(a: &TravAnchor) -> f64 {
+    (a.clean_btn.left - 34.0)
         .max(a.right_bar.left + 18.0)
-        .clamp(32.0, (a.vw - 32.0).max(32.0));
-    let target_y = a.clean_btn.top;
-    let segs = vec![
-        Segment::new(start_x, start_y, edge_x, a.floor_y, SegKind::Run),
-        Segment::new(edge_x, a.floor_y, edge_x, target_y, SegKind::Climb),
-        Segment::new(edge_x, target_y, stop_x, target_y, SegKind::Run),
-    ];
-    (start_x, start_y, segs)
+        .clamp(32.0, (a.vw - 32.0).max(32.0))
 }
 
 fn build_a_walk_to_clean(a: &TravAnchor, from_x: f64, from_y: f64) -> Vec<Segment> {
@@ -441,17 +445,52 @@ fn build_b_traverse_to_model_controls(a: &TravAnchor, from_x: f64, from_y: f64) 
     ]
 }
 
-fn build_e_in_place_jumps(a: &TravAnchor) -> Vec<Segment> {
-    let base_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
-    let base_y = a.gh_btn.top;
-    // Clamp max jump height inside the viewport so head stays >= 18px from top
-    let max_jump_h = ((base_y - 92.0) * 0.42).clamp(48.0, 240.0).min((base_y - 90.0).max(32.0));
+/// Phase C: Climb down from left-side model controls -> floor walk back -> climb onto GH INTERFACE / MY CV -> stand directly above GH INTERFACE
+fn build_c_return_to_gh(a: &TravAnchor, from_x: f64, from_y: f64) -> Vec<Segment> {
+    let d1_r_x = (a.dock1.right + 8.0).clamp(24.0, (a.vw - 24.0).max(24.0));
+    let sw_l_x = (a.switch_bar.left - 8.0).clamp(24.0, (a.vw - 24.0).max(24.0));
+    let gh_cx = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+    let gh_top = a.gh_btn.top;
+
+    vec![
+        Segment::new(from_x, from_y, d1_r_x, from_y, SegKind::Run),
+        Segment::new(d1_r_x, from_y, d1_r_x, a.floor_y, SegKind::Drop),
+        Segment::new(d1_r_x, a.floor_y, sw_l_x, a.floor_y, SegKind::Run),
+        Segment::new(sw_l_x, a.floor_y, sw_l_x, gh_top, SegKind::Climb),
+        Segment::new(sw_l_x, gh_top, gh_cx, gh_top, SegKind::Run),
+    ]
+}
+
+/// Phase E: Climb down from GH INTERFACE / MY CV -> walk steadily across floor -> climb onto right-side buttons
+fn build_e_move_to_right_hud(a: &TravAnchor, from_x: f64, from_y: f64) -> Vec<Segment> {
+    let sw_r_x = (a.switch_bar.right + 8.0).clamp(24.0, (a.vw - 24.0).max(24.0));
+    let side_x = if a.gh_right_bar.left > sw_r_x + 12.0 {
+        (a.gh_right_bar.left - 8.0).clamp(24.0, (a.vw - 24.0).max(24.0))
+    } else {
+        (a.gh_right_bar.right + 8.0).clamp(24.0, (a.vw - 24.0).max(24.0))
+    };
+    let right_cx = a.gh_right_bar.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+    let right_top = a.gh_right_top;
+
+    vec![
+        Segment::new(from_x, from_y, sw_r_x, from_y, SegKind::Run),
+        Segment::new(sw_r_x, from_y, sw_r_x, a.floor_y, SegKind::Drop),
+        Segment::new(sw_r_x, a.floor_y, side_x, a.floor_y, SegKind::Run),
+        Segment::new(side_x, a.floor_y, side_x, right_top, SegKind::Climb),
+        Segment::new(side_x, right_top, right_cx, right_top, SegKind::Run),
+    ]
+}
+
+fn build_e_escalating_jumps(a: &TravAnchor) -> Vec<Segment> {
+    let base_x = a.gh_right_bar.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+    let base_y = a.gh_right_top;
+    let max_jump_h = ((base_y - 92.0) * 0.36).clamp(44.0, 190.0).min((base_y - 88.0).max(32.0));
     [0.25, 0.50, 0.75, 1.00]
         .into_iter()
         .map(|frac| {
             let peak = (max_jump_h * frac).max(16.0);
             let mut s = Segment::new(base_x, base_y, base_x, base_y, SegKind::Hop(peak));
-            s.dur = 0.40 + frac * 0.30;
+            s.dur = 0.38 + frac * 0.28;
             s
         })
         .collect()
@@ -510,6 +549,8 @@ pub fn CvOnboardingGuide(
     run_seq: RwSignal<usize>,
     is_gh: Signal<bool>,
     has_popover: Signal<bool>,
+    ball_pos: RwSignal<(f64, f64, f64)>,
+    dragging_ball: RwSignal<bool>,
     reduced_motion: bool,
 ) -> impl IntoView {
     let anchor_rc = Rc::new(RefCell::new(TravAnchor::default()));
@@ -521,9 +562,6 @@ pub fn CvOnboardingGuide(
     let idle_timer_id_arc = Arc::new(AtomicI32::new(0));
     let idle_timer_fired_arc = Arc::new(AtomicBool::new(false));
     let resize_dirty_arc = Arc::new(AtomicBool::new(false));
-    let model_click_flag = Arc::new(AtomicBool::new(false));
-    let model_click_x10 = Arc::new(AtomicI32::new(0));
-    let model_click_y10 = Arc::new(AtomicI32::new(0));
     let alive_arc = Arc::new(AtomicBool::new(true));
 
     let overlay_svg_ref = NodeRef::<leptos::svg::Svg>::new();
@@ -540,7 +578,6 @@ pub fn CvOnboardingGuide(
 
     cleanup_dom_listeners();
 
-    // Window resize listener
     {
         let dirty_c = resize_dirty_arc.clone();
         let alive_c = alive_arc.clone();
@@ -552,42 +589,6 @@ pub fn CvOnboardingGuide(
             });
             let _ = win.add_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
             ACTIVE_RESIZE_CB.with(|cell| {
-                *cell.borrow_mut() = Some(cb);
-            });
-        }
-    }
-
-    // Delegated click listener for bottom-left model control buttons (Phase C trigger)
-    {
-        let flag_c = model_click_flag.clone();
-        let x_c = model_click_x10.clone();
-        let y_c = model_click_y10.clone();
-        let alive_c = alive_arc.clone();
-        if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-            let cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
-                if !alive_c.load(Ordering::Relaxed) {
-                    return;
-                }
-                let Some(target) = ev.target() else {
-                    return;
-                };
-                let Ok(el) = target.dyn_into::<web_sys::Element>() else {
-                    return;
-                };
-                let Ok(Some(btn)) = el.closest(".model-dock button, .model-popover button") else {
-                    return;
-                };
-                let r = btn.get_bounding_client_rect();
-                if r.width() > 0.0 && r.height() > 0.0 {
-                    let cx = r.left() + r.width() * 0.5;
-                    let top = r.top();
-                    x_c.store((cx * 10.0).round() as i32, Ordering::Relaxed);
-                    y_c.store((top * 10.0).round() as i32, Ordering::Relaxed);
-                    flag_c.store(true, Ordering::Relaxed);
-                }
-            });
-            let _ = doc.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
-            ACTIVE_CLICK_CB.with(|cell| {
                 *cell.borrow_mut() = Some(cb);
             });
         }
@@ -610,9 +611,6 @@ pub fn CvOnboardingGuide(
         let idle_tid_c = idle_timer_id_arc.clone();
         let idle_fired_c = idle_timer_fired_arc.clone();
         let resize_dirty_c = resize_dirty_arc.clone();
-        let click_flag_c = model_click_flag.clone();
-        let click_x_c = model_click_x10.clone();
-        let click_y_c = model_click_y10.clone();
         let alive_c = alive_arc.clone();
 
         *raf_cell.borrow_mut() = Some(Closure::new(move |now_ms: f64| {
@@ -669,81 +667,40 @@ pub fn CvOnboardingGuide(
 
             let mut st = st_c.borrow_mut();
 
-            // Rebuild initial walk-in once real DOM anchors are ready so he never walks on stale default coordinates
-            if !gh_now && st.phase == GuidePhase::AWalkIn && st.anchors_ready && !st.walk_in_built {
-                let (sx, sy, walk_segs) = build_a_walk_in(&a);
-                st.cur_x = sx;
-                st.cur_y = sy;
-                st.segs = walk_segs;
-                st.seg_idx = 0;
-                st.seg_t = 0.0;
-                st.walk_in_built = true;
-            } else if resized_this_tick && st.phase == GuidePhase::BTraverseToModelControls {
-                st.segs = build_b_traverse_to_model_controls(&a, st.cur_x, st.cur_y);
-                st.seg_idx = 0;
-                st.seg_t = 0.0;
-            }
-
-            // Phase D: 60s idle timer fires -> reappear standing directly on GH INTERFACE ("Click here.")
-            if !gh_now && st.phase == GuidePhase::DIdle60s && idle_fired_c.swap(false, Ordering::Relaxed) {
-                cancel_timer(&idle_tid_c, &idle_fired_c);
-                let (fresh_a, _) = measure_anchors(pop_now, gh_now);
-                *anc_c.borrow_mut() = fresh_a.clone();
-                a = fresh_a;
-                st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
-                st.cur_y = a.gh_btn.top;
-                st.phase = GuidePhase::DClickHereMsg;
-                st.phase_t = 0.0;
-                st.segs.clear();
-                st.seg_idx = 0;
-                st.seg_t = 0.0;
-            }
-
-            // Phase C trigger: First user click on bottom-left model control buttons
-            if !gh_now
-                && !st.reacted_to_click
-                && matches!(
-                    st.phase,
-                    GuidePhase::BTraverseToModelControls
-                        | GuidePhase::BModelControlsMsg
-                        | GuidePhase::DIdle60s
-                )
-                && click_flag_c.swap(false, Ordering::Relaxed)
-            {
-                st.reacted_to_click = true;
-                cancel_timer(&idle_tid_c, &idle_fired_c);
-                let (fresh_a, _) = measure_anchors(pop_now, gh_now);
-                *anc_c.borrow_mut() = fresh_a.clone();
-                a = fresh_a;
-                let tx = (click_x_c.load(Ordering::Relaxed) as f64 / 10.0)
-                    .clamp(36.0, (a.vw - 36.0).max(36.0));
-                let ty = (click_y_c.load(Ordering::Relaxed) as f64 / 10.0)
-                    .clamp(110.0, (a.vh - 12.0).max(110.0));
-                st.click_tx = tx;
-                st.click_ty = ty;
-                let stand_x = (tx - 18.0).clamp(28.0, (a.vw - 28.0).max(28.0));
-                let stand_y = a.model_btn.top.min(ty);
-                if (st.cur_x - stand_x).hypot(st.cur_y - stand_y) < 18.0 {
-                    st.cur_x = stand_x;
-                    st.cur_y = stand_y;
-                    st.segs.clear();
-                    st.phase = GuidePhase::CReactHold;
-                    st.phase_t = 0.0;
-                } else {
-                    st.segs = vec![Segment::new(
-                        st.cur_x,
-                        st.cur_y,
-                        stand_x,
-                        stand_y,
-                        SegKind::Run,
-                    )];
-                    st.seg_idx = 0;
-                    st.seg_t = 0.0;
-                    st.phase = GuidePhase::CReactRun;
-                    st.phase_t = 0.0;
+            if resized_this_tick {
+                match st.phase {
+                    GuidePhase::BTraverseToModelControls => {
+                        st.segs = build_b_traverse_to_model_controls(&a, st.cur_x, st.cur_y);
+                        st.seg_idx = 0;
+                        st.seg_t = 0.0;
+                    }
+                    GuidePhase::CReturnToGh => {
+                        st.segs = build_c_return_to_gh(&a, st.cur_x, st.cur_y);
+                        st.seg_idx = 0;
+                        st.seg_t = 0.0;
+                    }
+                    GuidePhase::EMoveToRightHud => {
+                        st.segs = build_e_move_to_right_hud(&a, st.cur_x, st.cur_y);
+                        st.seg_idx = 0;
+                        st.seg_t = 0.0;
+                    }
+                    _ => {}
                 }
-            } else if click_flag_c.load(Ordering::Relaxed) && st.reacted_to_click {
-                click_flag_c.store(false, Ordering::Relaxed);
+            }
+
+            // Phase C trigger: 60s break elapsed -> resume from left-side buttons and climb down back to GH INTERFACE
+            if !gh_now && st.phase == GuidePhase::CWait60s && idle_fired_c.swap(false, Ordering::Relaxed) {
+                cancel_timer(&idle_tid_c, &idle_fired_c);
+                let (fresh_a, _) = measure_anchors(pop_now, gh_now);
+                *anc_c.borrow_mut() = fresh_a.clone();
+                a = fresh_a;
+                st.cur_x = a.dock1.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                st.cur_y = a.model_btn.top;
+                st.segs = build_c_return_to_gh(&a, st.cur_x, st.cur_y);
+                st.seg_idx = 0;
+                st.seg_t = 0.0;
+                st.phase = GuidePhase::CReturnToGh;
+                st.phase_t = 0.0;
             }
 
             st.phase_t += dt;
@@ -754,44 +711,30 @@ pub fn CvOnboardingGuide(
             let mut need_raf = true;
 
             match st.phase {
-                GuidePhase::AWalkIn => {
+                GuidePhase::AStartWait30s => {
                     if !st.anchors_ready {
                         char_op = 0.0;
-                        pose = PoseMode::IdleCalm;
-                    } else if let Some((nx, ny, pm, done)) = advance_segments(&mut st, dt) {
-                        st.cur_x = nx;
-                        st.cur_y = ny;
-                        pose = pm;
-                        if done {
-                            st.cur_y = a.clean_btn.top;
-                            st.phase = GuidePhase::AWait30s;
-                            st.phase_t = 0.0;
-                            schedule_timer(START_WAIT_MS, &start_tid_c, &start_fired_c, &alive_c);
-                        }
                     } else {
+                        if !st.positioned_cv {
+                            st.positioned_cv = true;
+                        }
+                        st.cur_x = cv_start_x(&a);
                         st.cur_y = a.clean_btn.top;
-                        st.phase = GuidePhase::AWait30s;
-                        st.phase_t = 0.0;
-                        schedule_timer(START_WAIT_MS, &start_tid_c, &start_fired_c, &alive_c);
                     }
-                }
-                GuidePhase::AWait30s => {
-                    st.cur_y = a.clean_btn.top;
                     pose = PoseMode::IdleCalm;
                     if start_fired_c.swap(false, Ordering::Relaxed) {
                         cancel_timer(&start_tid_c, &start_fired_c);
                         let (fresh_a, _) = measure_anchors(pop_now, gh_now);
                         *anc_c.borrow_mut() = fresh_a.clone();
                         a = fresh_a;
-                        st.cur_x = (a.clean_btn.left - 34.0)
-                            .max(a.right_bar.left + 18.0)
-                            .clamp(32.0, (a.vw - 32.0).max(32.0));
+                        st.cur_x = cv_start_x(&a);
                         st.cur_y = a.clean_btn.top;
                         st.phase = GuidePhase::AOpeningMsg;
                         st.phase_t = 0.0;
                     }
                 }
                 GuidePhase::AOpeningMsg => {
+                    st.cur_x = cv_start_x(&a);
                     st.cur_y = a.clean_btn.top;
                     msg = "Hi! Do you want to interact with the background models?";
                     bubble_op = 1.0;
@@ -806,7 +749,7 @@ pub fn CvOnboardingGuide(
                     msg = "If you want to, click on Clean Everything.";
                     bubble_op = 1.0;
                     pose = PoseMode::PointAt(a.clean_btn.cx(), a.clean_btn.cy());
-                    if st.phase_t >= 1.8 {
+                    if st.phase_t >= 1.5 {
                         let (fresh_a, _) = measure_anchors(pop_now, gh_now);
                         *anc_c.borrow_mut() = fresh_a.clone();
                         a = fresh_a;
@@ -859,91 +802,141 @@ pub fn CvOnboardingGuide(
                         st.cur_y = ny;
                         pose = pm;
                         if done {
+                            st.cur_x = a.dock1.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
                             st.cur_y = a.model_btn.top;
                             st.phase = GuidePhase::BModelControlsMsg;
                             st.phase_t = 0.0;
                         }
                     } else {
+                        st.cur_x = a.dock1.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
                         st.cur_y = a.model_btn.top;
                         st.phase = GuidePhase::BModelControlsMsg;
                         st.phase_t = 0.0;
                     }
                 }
                 GuidePhase::BModelControlsMsg => {
+                    st.cur_x = a.dock1.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
                     st.cur_y = a.model_btn.top;
                     msg = "Hi, these are all the buttons so that you can control and change the model.";
                     bubble_op = 1.0;
                     pose = PoseMode::PointAt(a.model_btn.cx(), a.model_btn.cy());
                     if st.phase_t >= 4.5 {
-                        st.phase = GuidePhase::DIdle60s;
+                        st.phase = GuidePhase::CWait60s;
                         st.phase_t = 0.0;
                         schedule_timer(IDLE_REAPPEAR_MS, &idle_tid_c, &idle_fired_c, &alive_c);
                     }
                 }
-                GuidePhase::CReactRun => {
-                    msg = "These are interactive\u{2014}you can interact with them.";
-                    bubble_op = 1.0;
+                GuidePhase::CWait60s => {
+                    char_op = 0.0;
+                    bubble_op = 0.0;
+                }
+                GuidePhase::CReturnToGh => {
                     if let Some((nx, ny, pm, done)) = advance_segments(&mut st, dt) {
                         st.cur_x = nx;
                         st.cur_y = ny;
                         pose = pm;
                         if done {
-                            st.cur_y = a.model_btn.top.min(st.click_ty);
-                            st.phase = GuidePhase::CReactHold;
+                            st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                            st.cur_y = a.gh_btn.top;
+                            st.phase = GuidePhase::CPromptTryMore;
                             st.phase_t = 0.0;
                         }
                     } else {
-                        st.cur_y = a.model_btn.top.min(st.click_ty);
-                        st.phase = GuidePhase::CReactHold;
+                        st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                        st.cur_y = a.gh_btn.top;
+                        st.phase = GuidePhase::CPromptTryMore;
                         st.phase_t = 0.0;
                     }
                 }
-                GuidePhase::CReactHold => {
-                    st.cur_y = a.model_btn.top.min(st.click_ty);
-                    msg = "These are interactive\u{2014}you can interact with them.";
+                GuidePhase::CPromptTryMore => {
+                    st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                    st.cur_y = a.gh_btn.top;
+                    msg = "Do you want to try the same activity / try more?";
                     bubble_op = 1.0;
-                    pose = PoseMode::PointAt(st.click_tx, st.click_ty + 12.0);
-                    if st.phase_t >= 2.8 {
-                        st.phase = GuidePhase::DIdle60s;
+                    pose = PoseMode::IdleWave;
+                    if st.phase_t >= 2.5 {
+                        st.phase = GuidePhase::CPromptClickHere;
                         st.phase_t = 0.0;
-                        schedule_timer(IDLE_REAPPEAR_MS, &idle_tid_c, &idle_fired_c, &alive_c);
                     }
                 }
-                GuidePhase::DIdle60s => {
-                    char_op = 0.0;
-                    bubble_op = 0.0;
-                }
-                GuidePhase::DClickHereMsg => {
+                GuidePhase::CPromptClickHere => {
                     st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
                     st.cur_y = a.gh_btn.top;
                     msg = "Click here.";
                     bubble_op = 1.0;
                     pose = PoseMode::PointAt(a.gh_btn.cx(), a.gh_btn.cy() + 8.0);
-                    if st.phase_t >= 2.0 {
-                        st.phase = GuidePhase::DTryMoreMsg;
+                }
+                GuidePhase::DBallPrompt => {
+                    st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                    st.cur_y = a.gh_btn.top;
+                    msg = "Can you see the orange ball? Go click it and hold it.";
+                    bubble_op = 1.0;
+                    pose = PoseMode::PointAt(a.ball_x, a.ball_y);
+
+                    let cur_bp = ball_pos.get_untracked();
+                    let dragging_now = dragging_ball.get_untracked();
+                    let dist_sq = (cur_bp.0 - st.init_ball_pos.0).powi(2)
+                        + (cur_bp.1 - st.init_ball_pos.1).powi(2)
+                        + (cur_bp.2 - st.init_ball_pos.2).powi(2);
+                    if (dragging_now && dist_sq > 0.000004) || dist_sq > 0.0004 {
+                        st.phase = GuidePhase::DBallGood;
                         st.phase_t = 0.0;
                     }
                 }
-                GuidePhase::DTryMoreMsg => {
+                GuidePhase::DBallGood => {
                     st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
                     st.cur_y = a.gh_btn.top;
-                    msg = "If you want to try more.";
+                    msg = "Good.";
                     bubble_op = 1.0;
-                    pose = PoseMode::PointAt(a.gh_btn.cx(), a.gh_btn.cy() + 8.0);
+                    pose = PoseMode::IdleWave;
+                    if st.phase_t >= 3.5 {
+                        st.phase = GuidePhase::DBallExplore;
+                        st.phase_t = 0.0;
+                    }
                 }
-                GuidePhase::EBallGuide => {
+                GuidePhase::DBallExplore => {
                     st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
                     st.cur_y = a.gh_btn.top;
-                    msg = "Okay, now you can click on the ball, hold it and move around to explore more.";
+                    msg = "Now you can explore how it works.";
                     bubble_op = 1.0;
-                    pose = PoseMode::PointAt(a.ball_x, a.ball_y);
-                    if st.phase_t >= 3.0 {
+                    pose = PoseMode::IdleWave;
+                    if st.phase_t >= 2.0 {
                         let (fresh_a, _) = measure_anchors(pop_now, gh_now);
                         *anc_c.borrow_mut() = fresh_a.clone();
                         a = fresh_a;
                         st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
-                        st.cur_y = a.gh_btn.top;
-                        st.segs = build_e_in_place_jumps(&a);
+                        st.cur_y = a.switch_top;
+                        st.segs = build_e_move_to_right_hud(&a, st.cur_x, st.cur_y);
+                        st.seg_idx = 0;
+                        st.seg_t = 0.0;
+                        st.phase = GuidePhase::EMoveToRightHud;
+                        st.phase_t = 0.0;
+                    }
+                }
+                GuidePhase::EMoveToRightHud => {
+                    if let Some((nx, ny, pm, done)) = advance_segments(&mut st, dt) {
+                        st.cur_x = nx;
+                        st.cur_y = ny;
+                        pose = pm;
+                        if done {
+                            let (fresh_a, _) = measure_anchors(pop_now, gh_now);
+                            *anc_c.borrow_mut() = fresh_a.clone();
+                            a = fresh_a;
+                            st.cur_x = a.gh_right_bar.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                            st.cur_y = a.gh_right_top;
+                            st.segs = build_e_escalating_jumps(&a);
+                            st.seg_idx = 0;
+                            st.seg_t = 0.0;
+                            st.phase = GuidePhase::EEscalatingJumps;
+                            st.phase_t = 0.0;
+                        }
+                    } else {
+                        let (fresh_a, _) = measure_anchors(pop_now, gh_now);
+                        *anc_c.borrow_mut() = fresh_a.clone();
+                        a = fresh_a;
+                        st.cur_x = a.gh_right_bar.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                        st.cur_y = a.gh_right_top;
+                        st.segs = build_e_escalating_jumps(&a);
                         st.seg_idx = 0;
                         st.seg_t = 0.0;
                         st.phase = GuidePhase::EEscalatingJumps;
@@ -961,22 +954,33 @@ pub fn CvOnboardingGuide(
                             other => other,
                         };
                         if done {
-                            st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
-                            st.cur_y = a.gh_btn.top;
-                            st.phase = GuidePhase::EFinalScripts;
+                            st.cur_x = a.gh_right_bar.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                            st.cur_y = a.gh_right_top;
+                            st.phase = GuidePhase::EFinalAbove1;
                             st.phase_t = 0.0;
                         }
                     } else {
-                        st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
-                        st.cur_y = a.gh_btn.top;
-                        st.phase = GuidePhase::EFinalScripts;
+                        st.cur_x = a.gh_right_bar.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                        st.cur_y = a.gh_right_top;
+                        st.phase = GuidePhase::EFinalAbove1;
                         st.phase_t = 0.0;
                     }
                 }
-                GuidePhase::EFinalScripts => {
-                    st.cur_x = a.gh_btn.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
-                    st.cur_y = a.gh_btn.top;
-                    msg = "Above there are scripts\u{2014}you can try them.";
+                GuidePhase::EFinalAbove1 => {
+                    st.cur_x = a.gh_right_bar.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                    st.cur_y = a.gh_right_top;
+                    msg = "Okay, can you see above?";
+                    bubble_op = 1.0;
+                    pose = PoseMode::PointAt(a.scripts_target_x, a.scripts_target_y);
+                    if st.phase_t >= 2.0 {
+                        st.phase = GuidePhase::EFinalAbove2;
+                        st.phase_t = 0.0;
+                    }
+                }
+                GuidePhase::EFinalAbove2 => {
+                    st.cur_x = a.gh_right_bar.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
+                    st.cur_y = a.gh_right_top;
+                    msg = "The above are few more scripts for you to explore.";
                     bubble_op = if st.phase_t < 4.7 {
                         1.0
                     } else {
@@ -1046,7 +1050,7 @@ pub fn CvOnboardingGuide(
         }));
     }
 
-    // Lifecycle Effect: starts Phase A on MY CV entry/Reset, cancels MY CV timers & starts Phase E on GH INTERFACE click
+    // Lifecycle Effect: Phase A starts on MY CV entry with 30s wait; Phase D starts immediately on GH INTERFACE click
     Effect::new({
         let anc_c = anchor_rc.clone();
         let st_c = state_rc.clone();
@@ -1057,7 +1061,7 @@ pub fn CvOnboardingGuide(
         let idle_tid_c = idle_timer_id_arc.clone();
         let idle_fired_c = idle_timer_fired_arc.clone();
         let last_ms_c = last_ms_rc.clone();
-        let click_flag_c = model_click_flag.clone();
+        let alive_c = alive_arc.clone();
         move |_| {
             let vis = visible.get();
             let seq = run_seq.get();
@@ -1100,38 +1104,31 @@ pub fn CvOnboardingGuide(
             if switched_to_gh {
                 cancel_timer(&start_tid_c, &start_fired_c);
                 cancel_timer(&idle_tid_c, &idle_fired_c);
-                click_flag_c.store(false, Ordering::Relaxed);
                 st.active = true;
-                st.phase = GuidePhase::EBallGuide;
+                st.phase = GuidePhase::DBallPrompt;
                 st.phase_t = 0.0;
                 st.segs.clear();
                 st.seg_idx = 0;
                 st.seg_t = 0.0;
                 st.cur_x = next_a.gh_btn.cx().clamp(28.0, (next_a.vw - 28.0).max(28.0));
                 st.cur_y = next_a.gh_btn.top;
+                st.init_ball_pos = ball_pos.get_untracked();
                 *last_ms_c.borrow_mut() = None;
                 ensure_raf_running(&raf_c, &raf_id_c);
             } else if should_restart_cv {
                 cancel_timer(&start_tid_c, &start_fired_c);
                 cancel_timer(&idle_tid_c, &idle_fired_c);
-                click_flag_c.store(false, Ordering::Relaxed);
                 st.active = true;
-                st.reacted_to_click = false;
-                st.phase = GuidePhase::AWalkIn;
+                st.positioned_cv = ready;
+                st.phase = GuidePhase::AStartWait30s;
                 st.phase_t = 0.0;
-                if ready {
-                    let (sx, sy, walk_segs) = build_a_walk_in(&next_a);
-                    st.cur_x = sx;
-                    st.cur_y = sy;
-                    st.segs = walk_segs;
-                    st.walk_in_built = true;
-                } else {
-                    st.segs.clear();
-                    st.walk_in_built = false;
-                }
+                st.segs.clear();
                 st.seg_idx = 0;
                 st.seg_t = 0.0;
+                st.cur_x = cv_start_x(&next_a);
+                st.cur_y = next_a.clean_btn.top;
                 *last_ms_c.borrow_mut() = None;
+                schedule_timer(START_WAIT_MS, &start_tid_c, &start_fired_c, &alive_c);
                 ensure_raf_running(&raf_c, &raf_id_c);
             }
         }
@@ -1215,7 +1212,7 @@ fn advance_segments(st: &mut GuideState, dt: f64) -> Option<(f64, f64, PoseMode,
     }
     if st.seg_idx >= st.segs.len() {
         let last = st.segs.last().unwrap();
-        // Zero any residual vertical offset by snapping strictly to target endpoint
+        // Zero residual vertical offset upon landing
         return Some((last.x1, last.y1, PoseMode::IdleCalm, true));
     }
     let seg = &st.segs[st.seg_idx];

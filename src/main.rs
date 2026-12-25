@@ -3255,13 +3255,15 @@ fn App() -> impl IntoView {
                     run_seq=cv_guide_seq
                     is_gh=Signal::derive(move || workspace_mode.get() == WorkspaceMode::GhInterface)
                     has_popover=Signal::derive(move || active_model_pop.get().is_some())
+                    ball_pos=gh_attr_pos
+                    dragging_ball=dragging_3d_handle
                     reduced_motion=reduced_motion
                 />
             </Show>
 
             // Bottom HUD: GH INTERFACE shows Run Graph, Spawn All, Auto-Arrange; MY CV unchanged
             <Show when=move || story_stage.get() == StoryStage::Workspace && workspace_mode.get() == WorkspaceMode::GhInterface>
-                <nav class="bottom-hud" on:pointerdown=move |ev| ev.stop_propagation()>
+                <nav class="bottom-hud" attr:data-action="gh-right-hud" on:pointerdown=move |ev| ev.stop_propagation()>
                     <button
                         class="hud-btn hud-btn--run"
                         on:click=move |_| {
