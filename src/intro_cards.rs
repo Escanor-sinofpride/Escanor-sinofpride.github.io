@@ -56,11 +56,12 @@ pub fn IntroFiveCards(
     on_enter_world: Callback<bool>,
 ) -> impl IntoView {
     let slot_style = |idx: usize| -> String {
-        let base_deg = (idx as f64 - 2.0) * 11.0;
-        let base_x = (idx as f64 - 2.0) * 68.0;
-        let base_y = (idx as f64 - 2.0).abs().powi(2) * 5.0;
+        let offset = idx as f64 - 2.0;
+        let base_deg = offset * 11.0;
+        let base_x = offset * 86.0;
+        let base_y = offset.abs().powi(2) * 12.0;
         format!(
-            "transform: rotateZ({base_deg:.1}deg) translateX({base_x:.1}px) translateY({base_y:.1}px); z-index: {};",
+            "transform: translate3d({base_x:.1}px, {base_y:.1}px, 0px) rotateZ({base_deg:.1}deg) rotateY(0deg) scale(1); z-index: {};",
             130 + idx
         )
     };
@@ -84,13 +85,14 @@ pub fn IntroFiveCards(
                 _ => (-9.0, 10.0, -24.0, -4.0, 104),
             };
             return format!(
-                "transform: rotateZ({deg:.1}deg) translate3d({dx:.1}px, {dy:.1}px, {dz:.1}px); z-index: {z_idx}; transition-delay: 0ms;"
+                "transform: translate3d({dx:.1}px, {dy:.1}px, {dz:.1}px) rotateZ({deg:.1}deg) rotateY(0deg) scale(1); z-index: {z_idx}; transition-delay: 0ms;"
             );
         }
 
-        let base_deg = (idx as f64 - 2.0) * 11.0;
-        let base_x = (idx as f64 - 2.0) * 68.0;
-        let base_y = (idx as f64 - 2.0).abs().powi(2) * 5.0;
+        let offset = idx as f64 - 2.0;
+        let base_deg = offset * 11.0;
+        let base_x = offset * 86.0;
+        let base_y = offset.abs().powi(2) * 12.0;
         let base_z = -24.0 + (idx as f64) * 4.0;
 
         let mut extra_x = 0.0;
@@ -103,7 +105,7 @@ pub fn IntroFiveCards(
                 if h == idx {
                     extra_y = -28.0;
                     extra_z = 68.0;
-                    extra_deg = (idx as f64 - 2.0) * 1.6;
+                    extra_deg = offset * 1.6;
                     z_idx = 125;
                 } else if idx < h {
                     extra_x = -24.0;
@@ -113,11 +115,11 @@ pub fn IntroFiveCards(
             }
         }
         format!(
-            "transform: rotateZ({:.1}deg) translateX({:.1}px) translateY({:.1}px) translateZ({:.1}px); z-index: {}; transition-delay: {}ms;",
-            base_deg + extra_deg,
+            "transform: translate3d({:.1}px, {:.1}px, {:.1}px) rotateZ({:.1}deg) rotateY(0deg) scale(1); z-index: {}; transition-delay: {}ms;",
             base_x + extra_x,
             base_y + extra_y,
             base_z + extra_z,
+            base_deg + extra_deg,
             z_idx,
             delay_ms
         )

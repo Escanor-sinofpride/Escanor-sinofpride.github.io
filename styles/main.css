@@ -1588,7 +1588,7 @@ body {
   width: 280px;
   height: 390px;
   border-radius: 18px;
-  transform-origin: 50% 115%;
+  transform-origin: center center;
   pointer-events: auto;
   cursor: none;
 }
@@ -1601,7 +1601,7 @@ body {
   border-radius: 18px;
   pointer-events: none;
   cursor: none;
-  transform-origin: 50% 115%;
+  transform-origin: center center;
   transform-style: preserve-3d;
   transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1),
               opacity 0.35s ease;
@@ -1850,21 +1850,22 @@ body {
   border-color: rgba(148, 163, 184, 0.3);
 }
 
-/* Fanned resting angles (face-down showing clean backs) */
-.fan-card--0 { transform: rotateZ(-22deg) translateX(-110px) translateY(22px) translateZ(-40px); z-index: 103; }
-.fan-card--1 { transform: rotateZ(-11deg) translateX(-55px) translateY(8px) translateZ(-28px); z-index: 104; }
-.fan-card--2 { transform: rotateZ(0deg) translateX(0px) translateY(0px) translateZ(-16px); z-index: 105; }
-.fan-card--3 { transform: rotateZ(11deg) translateX(55px) translateY(8px) translateZ(-8px); z-index: 106; }
-.fan-card--4 { transform: rotateZ(22deg) translateX(110px) translateY(22px) translateZ(0px); z-index: 107; }
+/* Fanned resting z-order (inline card_style controls centered fan & hover transforms) */
+.fan-card--0 { z-index: 103; }
+.fan-card--1 { z-index: 104; }
+.fan-card--2 { z-index: 105; }
+.fan-card--3 { z-index: 106; }
+.fan-card--4 { z-index: 107; }
 
-/* Active focused card glides above and spins 180deg face-up (600ms) */
+/* Active focused card glides smoothly to exact viewport center and spins 180deg face-up (750ms) */
 .fan-card {
-  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1),
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1),
               opacity 0.45s ease;
 }
 
 .fan-card.is-active {
-  transform: translate3d(0, var(--open-ty, 120px), 0px) rotateZ(0deg) rotateY(180deg) scale(var(--open-scale, 1.5)) !important;
+  transform-origin: center center !important;
+  transform: translate3d(0px, 0px, 0px) rotateZ(0deg) rotateY(180deg) scale(var(--open-scale, 1.5)) !important;
   z-index: 120 !important;
   will-change: auto;
   transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease;
@@ -2747,16 +2748,10 @@ body {
 }
 
 .dave-cloud-hint {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 215;
   pointer-events: none;
   color: #ffffff;
   opacity: 0;
-  transform: translate3d(var(--cloud-x, 24px), calc(var(--cloud-y, 200px) + 10px), 0) scale(0.92);
-  transform-origin: center bottom;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.20s ease;
+  transition: opacity 0.22s ease;
 }
 
 :root[data-theme="light"] .dave-cloud-hint {
@@ -2765,16 +2760,11 @@ body {
 
 .dave-cloud-hint.is-visible {
   opacity: 1;
-  transform: translate3d(var(--cloud-x, 24px), var(--cloud-y, 200px), 0) scale(1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .dave-cloud-hint {
-    transform: translate3d(var(--cloud-x, 24px), var(--cloud-y, 200px), 0);
     transition: opacity 0.16s ease;
-  }
-  .dave-cloud-hint.is-visible {
-    transform: translate3d(var(--cloud-x, 24px), var(--cloud-y, 200px), 0);
   }
 }
 

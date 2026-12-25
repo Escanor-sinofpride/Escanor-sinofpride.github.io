@@ -144,7 +144,11 @@ pub fn IntroExperience(
     let pending_drag = RwSignal::new(Option::<(f64, f64)>::None);
 
     let stage_ref = NodeRef::<leptos::html::Div>::new();
-    let cloud_hint_ref = NodeRef::<leptos::html::Div>::new();
+    let cloud_hint_group_ref = NodeRef::<leptos::svg::G>::new();
+    let cloud_body_ref = NodeRef::<leptos::svg::G>::new();
+    let cloud_dot1_ref = NodeRef::<leptos::svg::Circle>::new();
+    let cloud_dot2_ref = NodeRef::<leptos::svg::Circle>::new();
+    let cloud_dot3_ref = NodeRef::<leptos::svg::Circle>::new();
     let rig_svg_ref = NodeRef::<leptos::svg::Svg>::new();
     let blind_svg_ref = NodeRef::<leptos::svg::Svg>::new();
     let ctrl_svg_ref = NodeRef::<leptos::svg::Svg>::new();
@@ -366,7 +370,7 @@ pub fn IntroExperience(
                 }
                 IntroAction::TappingCard { idx, mut elapsed } => {
                     elapsed += dt;
-                    let fan_x = st.vw * 0.5 + (idx as f64 - 2.0) * 68.0;
+                    let fan_x = st.vw * 0.5 + (idx as f64 - 2.0) * 86.0;
                     let fan_y = st.vh * 0.52;
                     if elapsed < 0.18 {
                         override_target = Some((fan_x, fan_y));
@@ -457,7 +461,6 @@ pub fn IntroExperience(
             }
 
             let open_scale = (st.vh * 0.85 / 390.0).min(st.vw * 0.90 / 280.0).max(0.85);
-            let open_ty = (open_scale - 1.0) * 253.5;
             let open_card_idx = if cur_page == IntroPage::FiveCards {
                 active_card.get_untracked()
             } else {
@@ -501,11 +504,12 @@ pub fn IntroExperience(
             let mut desired_body_x = if !walk_in_done {
                 (st.vw * 0.36).clamp(130.0, (st.vw - 260.0).max(130.0))
             } else if let Some(idx) = open_card_idx {
+                let min_x = 64.0;
+                let max_x = (st.vw - 64.0).max(64.0);
                 match idx {
-                    0 | 1 => (st.vw * 0.5 - 140.0 * open_scale - 72.0).clamp(64.0, (st.vw * 0.25).max(64.0)),
+                    0 | 1 => (st.vw * 0.5 - 140.0 * open_scale - 72.0).clamp(min_x, (st.vw * 0.25).max(min_x)),
                     2 => st.vw * 0.5,
-                    _ => (st.vw * 0.5 + 140.0 * open_scale + 72.0)
-                        .clamp((st.vw * 0.75).min(st.vw - 64.0), (st.vw - 64.0).max(64.0)),
+                    _ => (st.vw * 0.5 + 140.0 * open_scale + 72.0).clamp((st.vw * 0.75).min(max_x), max_x),
                 }
             } else if cur_page == IntroPage::FiveCards {
                 st.vw * 0.5
@@ -795,13 +799,44 @@ pub fn IntroExperience(
                 &format!("translate({:.1}, {:.1})", st.vw - 74.0, st.vh - 68.0),
             );
 
-            // Position the upright thought-cloud hint directly above Dave's head
-            if let Some(cloud_el) = cloud_hint_ref.get_untracked() {
-                let cx = (head_x - 105.0).clamp(12.0, (st.vw - 222.0).max(12.0));
-                let cy = (head_y - 124.0).clamp(12.0, (st.vh - 124.0).max(12.0));
-                let style = web_sys::HtmlElement::style(&cloud_el);
-                let _ = style.set_property("--cloud-x", &format!("{cx:.1}px"));
-                let _ = style.set_property("--cloud-y", &format!("{cy:.1}px"));
+            // Anchor upright thought cloud directly inside Dave's coordinate group above his head top-center
+            if let Some(chg) = cloud_hint_group_ref.get_untracked() {
+                let e: &web_sys::Element = chg.as_ref();
+                let anchor_x = head_x;
+                let anchor_y = head_y - 16.0;
+                let _ = e.set_attribute("transform", &format!("translate({anchor_x:.1}, {anchor_y:.1})"));
+
+                let toward_center: f64 = if head_x < st.vw * 0.45 {
+                    18.0
+                } else if head_x > st.vw * 0.55 {
+                    -18.0
+                } else {
+                    0.0
+                };
+                let min_shift = 102.0 - anchor_x;
+                let max_shift = (st.vw - 102.0 - anchor_x).max(min_shift);
+                let shift_x = toward_center.clamp(min_shift, max_shift);
+                let shift_y = (114.0 - anchor_y).max(0.0);
+
+                if let Some(cb) = cloud_body_ref.get_untracked() {
+                    let be: &web_sys::Element = cb.as_ref();
+                    let _ = be.set_attribute("transform", &format!("translate({shift_x:.1}, {shift_y:.1})"));
+                }
+                if let Some(d1) = cloud_dot1_ref.get_untracked() {
+                    let de: &web_sys::Element = d1.as_ref();
+                    let _ = de.set_attribute("cx", &format!("{:.1}", shift_x * 0.14));
+                    let _ = de.set_attribute("cy", &format!("{:.1}", shift_y * 0.15 - 9.0));
+                }
+                if let Some(d2) = cloud_dot2_ref.get_untracked() {
+                    let de: &web_sys::Element = d2.as_ref();
+                    let _ = de.set_attribute("cx", &format!("{:.1}", shift_x * 0.44));
+                    let _ = de.set_attribute("cy", &format!("{:.1}", shift_y * 0.45 - 21.0));
+                }
+                if let Some(d3) = cloud_dot3_ref.get_untracked() {
+                    let de: &web_sys::Element = d3.as_ref();
+                    let _ = de.set_attribute("cx", &format!("{:.1}", shift_x * 0.74));
+                    let _ = de.set_attribute("cy", &format!("{:.1}", shift_y * 0.78 - 34.0));
+                }
             }
 
             // Update Spot-UV pointer light & open-card 85% viewport scale
@@ -813,7 +848,6 @@ pub fn IntroExperience(
                     let _ = style.set_property("--uv-x", &format!("{uv_x:.1}px"));
                     let _ = style.set_property("--uv-y", &format!("{uv_y:.1}px"));
                     let _ = style.set_property("--open-scale", &format!("{open_scale:.3}"));
-                    let _ = style.set_property("--open-ty", &format!("{open_ty:.1}px"));
                 }
             }
 
@@ -1181,38 +1215,6 @@ pub fn IntroExperience(
                 </g>
             </svg>
 
-            // Top-level monochrome thought-cloud hint callout anchored directly above Dave's head (z-index 215)
-            <div
-                node_ref=cloud_hint_ref
-                class="dave-cloud-hint"
-                class:is-visible=move || cloud_visible.get()
-                aria-hidden="true"
-            >
-                <svg viewBox="0 0 210 112" width="210" height="112" fill="none">
-                    <path
-                        d="M 52 68 C 28 68 18 50 28 34 C 26 16 48 8 68 18 C 82 4 128 4 142 18 C 162 8 184 18 182 34 C 194 48 184 68 158 68 Z"
-                        fill="var(--bg-void)"
-                        stroke="currentColor"
-                        stroke-width="2.2"
-                        stroke-linejoin="round"
-                    />
-                    <circle cx="105" cy="82" r="5.5" fill="var(--bg-void)" stroke="currentColor" stroke-width="2.0" />
-                    <circle cx="102" cy="94" r="3.8" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.8" />
-                    <circle cx="100" cy="104" r="2.4" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.6" />
-                    <text
-                        x="105"
-                        y="44"
-                        text-anchor="middle"
-                        fill="currentColor"
-                        font-family="'JetBrains Mono', monospace"
-                        font-size="12"
-                        font-weight="600"
-                    >
-                        {if is_touch_device { "Double-tap" } else { "Double-click" }}
-                    </text>
-                </svg>
-            </div>
-
             // PERSISTENT DAVE SVG RIG (pointer-events: none on every child + contrast halo over black cards!)
             <svg
                 node_ref=rig_svg_ref
@@ -1222,6 +1224,36 @@ pub fn IntroExperience(
                 fill="none"
             >
                 <g node_ref=rig_group_ref style="pointer-events: none;" stroke-linecap="round" stroke-linejoin="round" opacity="0">
+                    // Monochrome thought-cloud hint mounted directly inside Dave's rig group (moves WITH him, zero flip)
+                    <g
+                        node_ref=cloud_hint_group_ref
+                        class=move || if cloud_visible.get() { "dave-cloud-hint is-visible" } else { "dave-cloud-hint" }
+                        style="pointer-events: none;"
+                    >
+                        <circle node_ref=cloud_dot1_ref cx="0" cy="-9" r="2.6" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.8" />
+                        <circle node_ref=cloud_dot2_ref cx="0" cy="-21" r="4.0" fill="var(--bg-void)" stroke="currentColor" stroke-width="2.0" />
+                        <circle node_ref=cloud_dot3_ref cx="0" cy="-34" r="5.6" fill="var(--bg-void)" stroke="currentColor" stroke-width="2.0" />
+                        <g node_ref=cloud_body_ref>
+                            <path
+                                d="M -68 -46 C -92 -46 -100 -63 -90 -77 C -92 -95 -66 -104 -42 -93 C -24 -108 24 -108 42 -93 C 66 -104 92 -95 90 -77 C 100 -63 92 -46 68 -46 Z"
+                                fill="var(--bg-void)"
+                                stroke="currentColor"
+                                stroke-width="2.2"
+                                stroke-linejoin="round"
+                            />
+                            <text
+                                x="0"
+                                y="-71"
+                                text-anchor="middle"
+                                dominant-baseline="central"
+                                fill="currentColor"
+                                stroke="none"
+                                style="font-family: 'JetBrains Mono', monospace; font-size: 11.5px; font-weight: 600;"
+                            >
+                                {if is_touch_device { "Double-tap to enter" } else { "Double-click to enter" }}
+                            </text>
+                        </g>
+                    </g>
                     // Light/contrast outline halo so arm & tether stay visible over black cards
                     <g node_ref=arm_halo_group_ref class="rig-halo" stroke="var(--bg-void)" stroke-width="6.5" style="pointer-events: none;">
                         <line node_ref=upper_arm_halo_ref x1="0" y1="0" x2="0" y2="0" />
