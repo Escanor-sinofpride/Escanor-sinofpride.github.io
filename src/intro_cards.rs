@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 
 fn render_spotuv_back(top_left: &'static str, top_right: &'static str, bottom_right: &'static str) -> impl IntoView {
     view! {
@@ -215,6 +216,11 @@ pub fn IntroFiveCards(
         }
     }
 
+    let email_popup_open = RwSignal::new(false);
+    let email_subject = RwSignal::new("Portfolio Inquiry".to_string());
+    let email_body = RwSignal::new("Hi Debansu, I saw your computational design portfolio and would like to connect.".to_string());
+    let email_copied = RwSignal::new(false);
+
     view! {
         <div
             class="story-stage story-stage--deck"
@@ -383,7 +389,16 @@ pub fn IntroFiveCards(
                                     {render_emblem_svg("#emblem-0")}
                                     <div class="spotuv-emblem-title">"01 // INTRO"</div>
                                 </div>
-                                <div class="fan-card-white-inset">
+                                <div
+                                    class="fan-card-white-inset"
+                                    style="position:relative;"
+                                    on:pointerdown=move |_| email_popup_open.set(false)
+                                    on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                                        if ev.key() == "Escape" {
+                                            email_popup_open.set(false);
+                                        }
+                                    }
+                                >
                                     <div class="about-card-photo"><img src="assets/avatar.jpg" alt="Debansu Chatterjee" /></div>
                                     <div class="about-card-name">"DEBANSU CHATTERJEE"</div>
                                     <div class="about-card-role">
@@ -393,11 +408,106 @@ pub fn IntroFiveCards(
                                     </div>
                                     <div class="about-card-edu">"M.Tech Intelligent Building Design, MIT-ADT"</div>
                                     <div class="about-card-links" on:pointerdown=move |ev| ev.stop_propagation() on:click=move |ev| ev.stop_propagation() on:dblclick=move |ev| ev.stop_propagation()>
-                                        <a class="about-link-pill" href="https://www.linkedin.com/in/debansu-chatterjeee/" target="_blank" rel="noopener noreferrer">"LinkedIn ↗"</a>
-                                        <a class="about-link-pill" href="https://www.behance.net/debansuchatterjee" target="_blank" rel="noopener noreferrer">"Behance ↗"</a>
-                                        <a class="about-link-pill" href="mailto:ar.debansuchatterjee@gmail.com">"Email ↗"</a>
-                                        <a class="about-link-pill" href="https://github.com/Escanor-sinofpride" target="_blank" rel="noopener noreferrer">"GitHub ↗"</a>
+                                        <a class="about-icon-btn" href="https://www.linkedin.com/in/debansu-chatterjeee/" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn" title="LinkedIn">
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <rect x="3" y="3" width="18" height="18" rx="3" />
+                                                <path d="M8 11v5M8 8v.01M12 16v-5M16 16v-3a2 2 0 0 0-4 0" />
+                                            </svg>
+                                        </a>
+                                        <a class="about-icon-btn" href="https://www.behance.net/debansuchatterjee" target="_blank" rel="noopener noreferrer" aria-label="Behance" title="Behance">
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M3 7h5a2.5 2.5 0 0 1 0 5H3V7zM3 12h5.5a2.5 2.5 0 0 1 0 5H3v-5zM14 9h6M14 14.5a3 3 0 1 1 6 0H14zm0 0a3 3 0 0 0 5.4 1.8" />
+                                            </svg>
+                                        </a>
+                                        <a
+                                            class="about-icon-btn"
+                                            href="https://mail.google.com/mail/?view=cm&fs=1&to=ar.debansuchatterjee@gmail.com&su=Portfolio%20Inquiry&body=Hi%20Debansu%2C"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            aria-label="Email via Gmail"
+                                            title="Email (Gmail + Quick Compose)"
+                                            on:click=move |ev| {
+                                                ev.stop_propagation();
+                                                email_copied.set(false);
+                                                email_popup_open.update(|v| *v = !*v);
+                                            }
+                                        >
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <rect x="3" y="5" width="18" height="14" rx="2" />
+                                                <path d="M3 7l9 6 9-6" />
+                                            </svg>
+                                        </a>
+                                        <a class="about-icon-btn" href="https://github.com/Escanor-sinofpride" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21" />
+                                            </svg>
+                                        </a>
                                     </div>
+                                    {move || if email_popup_open.get() {
+                                        let sub = email_subject.get();
+                                        let body = email_body.get();
+                                        let gmail_url = format!(
+                                            "https://mail.google.com/mail/?view=cm&fs=1&to=ar.debansuchatterjee@gmail.com&su={}&body={}",
+                                            js_sys::encode_uri_component(&sub),
+                                            js_sys::encode_uri_component(&body)
+                                        );
+                                        let mailto_url = format!(
+                                            "mailto:ar.debansuchatterjee@gmail.com?subject={}&body={}",
+                                            js_sys::encode_uri_component(&sub),
+                                            js_sys::encode_uri_component(&body)
+                                        );
+                                        Some(view! {
+                                            <div
+                                                class="email-compose-pop"
+                                                on:pointerdown=move |ev| ev.stop_propagation()
+                                                on:click=move |ev| ev.stop_propagation()
+                                                on:dblclick=move |ev| ev.stop_propagation()
+                                            >
+                                                <div class="email-compose-head">
+                                                    <span>"ar.debansuchatterjee@gmail.com"</span>
+                                                    <button class="email-compose-close" type="button" on:click=move |_| email_popup_open.set(false)>"×"</button>
+                                                </div>
+                                                <input
+                                                    class="email-compose-input"
+                                                    type="text"
+                                                    prop:value=move || email_subject.get()
+                                                    on:input=move |ev| email_subject.set(event_target_value(&ev))
+                                                />
+                                                <textarea
+                                                    class="email-compose-textarea"
+                                                    rows="2"
+                                                    prop:value=move || email_body.get()
+                                                    on:input=move |ev| email_body.set(event_target_value(&ev))
+                                                />
+                                                <div class="email-compose-actions">
+                                                    <button
+                                                        type="button"
+                                                        class="email-compose-btn"
+                                                        on:click=move |_| {
+                                                            if let Some(win) = web_sys::window() {
+                                                                if let Ok(nav) = js_sys::Reflect::get(&win, &"navigator".into()) {
+                                                                    if let Ok(clip) = js_sys::Reflect::get(&nav, &"clipboard".into()) {
+                                                                        if let Ok(func) = js_sys::Reflect::get(&clip, &"writeText".into()) {
+                                                                            if let Ok(f) = func.dyn_into::<js_sys::Function>() {
+                                                                                let _ = f.call1(&clip, &"ar.debansuchatterjee@gmail.com".into());
+                                                                                email_copied.set(true);
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    >
+                                                        {move || if email_copied.get() { "Copied ✓" } else { "Copy Email" }}
+                                                    </button>
+                                                    <a class="email-compose-btn" href=gmail_url target="_blank" rel="noopener noreferrer">"Gmail ↗"</a>
+                                                    <a class="email-compose-btn" href=mailto_url>"Mailto"</a>
+                                                </div>
+                                            </div>
+                                        })
+                                    } else {
+                                        None
+                                    }}
                                 </div>
                             </div>
                         </div>

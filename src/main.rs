@@ -1520,7 +1520,10 @@ fn App() -> impl IntoView {
 
 
             <header class="top-bar">
-                <div class="brand-pill">
+                <div
+                    class="brand-pill"
+                    class:is-graph-boxed=move || story_stage.get() == StoryStage::Workspace
+                >
                     <span class="brand-name">"Debansu Chatterjee | Portfolio"</span>
                 </div>
 

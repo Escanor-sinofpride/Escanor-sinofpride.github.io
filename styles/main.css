@@ -133,13 +133,21 @@ body {
   box-shadow: none;
 }
 
+.brand-pill.is-graph-boxed {
+  padding: 7px 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-node);
+}
+
 .top-bar .brand-pill .brand-name {
-  font-size: clamp(20px, 2.2vw, 32px) !important;
-  font-weight: 600;
+  font-size: clamp(11px, 1.1vw, 16px) !important;
+  font-weight: 500;
   line-height: 1.1;
   white-space: nowrap;
   color: #ffffff;
-  letter-spacing: -0.015em;
+  letter-spacing: 0.01em;
 }
 
 :root[data-theme="light"] .top-bar .brand-pill .brand-name {
@@ -2651,10 +2659,100 @@ body {
   }
 }
 
+.about-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.about-icon-btn:hover {
+  transform: translateY(-1px);
+  border-color: currentColor;
+}
+
+.email-compose-pop {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 20;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-node);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+  color: var(--text-primary);
+}
+
+.email-compose-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-secondary);
+}
+
+.email-compose-close {
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 14px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.email-compose-input,
+.email-compose-textarea {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  resize: none;
+}
+
+.email-compose-actions {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+.email-compose-btn {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  text-decoration: none;
+  cursor: pointer;
+}
+
 @media (max-width: 599px) {
   .brand-pill {
     max-width: calc(100vw - 104px);
     padding: 0;
+  }
+  .brand-pill.is-graph-boxed {
+    padding: 5px 9px;
   }
   .top-bar .brand-pill .brand-name {
     white-space: nowrap;
