@@ -25,8 +25,9 @@ use crate::graph::{
     WirePreview,
 };
 use crate::gh_sandbox::{
-    auto_arrange_gh_nodes, evaluate_gh_sandbox, initial_gh_edges, initial_gh_nodes, node_status,
-    template_graph, GhEdge, GhKind, GhNode, GhStatus, GhTab, GH_TEMPLATES,
+    auto_arrange_gh_nodes, evaluate_gh_sandbox, evaluate_gh_sandbox_at, initial_gh_edges,
+    initial_gh_nodes, node_status, template_graph, GhEdge, GhKind, GhNode, GhStatus, GhTab,
+    GH_TEMPLATES,
 };
 use crate::three_bridge::{
     three_focus_model, three_init, three_isolate_model, three_orbit_delta, three_pointer_down_3d,
@@ -249,18 +250,13 @@ fn App() -> impl IntoView {
     let gh_hover_notch = RwSignal::new(Option::<(String, usize, bool)>::None);
     let gh_drag = RwSignal::new(Option::<(String, f64, f64, f64, f64)>::None);
     let dragging_3d_handle = RwSignal::new(false);
+    let gh_attr_pos = RwSignal::new((0.8_f64, 0.18_f64, 0.4_f64));
 
-    // Sync 3D draggable attractor handle back into connected Point node
+    // Sync 3D draggable attractor handle continuously into readout state (no quantization / no full rebuild while dragging)
     {
-        let cb = Closure::wrap(Box::new(move |x: f64| {
-            gh_nodes.update(|list| {
-                for n in list.iter_mut() {
-                    if n.kind == GhKind::Point {
-                        n.value = (x * 100.0).round() / 100.0;
-                    }
-                }
-            });
-        }) as Box<dyn FnMut(f64)>);
+        let cb = Closure::wrap(Box::new(move |x: f64, y: f64, z: f64| {
+            gh_attr_pos.set((x, y, z));
+        }) as Box<dyn FnMut(f64, f64, f64)>);
         if let Some(win) = web_sys::window() {
             let _ = js_sys::Reflect::set(&win, &"__ghSyncPoint".into(), cb.as_ref());
         }
@@ -331,11 +327,16 @@ fn App() -> impl IntoView {
         three_set_paused(in_intro);
     });
 
-    // Sync active mode -> Three.js 3D viewport
+    // Sync active mode -> Three.js 3D viewport (decoupled while actively dragging 3D handle)
     Effect::new(move |_| {
         if story_stage.get() == StoryStage::Workspace && workspace_mode.get() == WorkspaceMode::GhInterface {
-            let (json, _) = evaluate_gh_sandbox(&gh_nodes.get(), &gh_edges.get());
-            three_update_gh_sandbox(&json);
+            let gnodes = gh_nodes.get();
+            let gedges = gh_edges.get();
+            let attr_pos = gh_attr_pos.get();
+            if !dragging_3d_handle.get_untracked() {
+                let (json, _) = evaluate_gh_sandbox_at(&gnodes, &gedges, Some(attr_pos));
+                three_update_gh_sandbox(&json);
+            }
         } else if story_stage.get() == StoryStage::Workspace && workspace_mode.get() == WorkspaceMode::MyCv {
             if waffle_isolated.get() && active_model_pop.get_untracked().is_none() {
                 three_isolate_model("projects", param_count.get(), param_twist.get(), param_height.get());
@@ -614,6 +615,14 @@ fn App() -> impl IntoView {
                     if dragging_3d_handle.get_untracked() {
             dragging_3d_handle.set(false);
             three_pointer_up_3d();
+            let (ax, _, _) = gh_attr_pos.get_untracked();
+            gh_nodes.update(|list| {
+                for n in list.iter_mut() {
+                    if n.kind == GhKind::Point {
+                        n.value = ax;
+                    }
+                }
+            });
         }
         drag_mode.set(DragMode::None);
                 } else if key == "ArrowRight" || key == "ArrowLeft" {
@@ -1289,6 +1298,14 @@ fn App() -> impl IntoView {
         if dragging_3d_handle.get_untracked() {
             dragging_3d_handle.set(false);
             three_pointer_up_3d();
+            let (ax, _, _) = gh_attr_pos.get_untracked();
+            gh_nodes.update(|list| {
+                for n in list.iter_mut() {
+                    if n.kind == GhKind::Point {
+                        n.value = ax;
+                    }
+                }
+            });
         }
         drag_mode.set(DragMode::None);
         is_panning.set(false);
@@ -1554,6 +1571,14 @@ fn App() -> impl IntoView {
                 if dragging_3d_handle.get_untracked() {
             dragging_3d_handle.set(false);
             three_pointer_up_3d();
+            let (ax, _, _) = gh_attr_pos.get_untracked();
+            gh_nodes.update(|list| {
+                for n in list.iter_mut() {
+                    if n.kind == GhKind::Point {
+                        n.value = ax;
+                    }
+                }
+            });
         }
         drag_mode.set(DragMode::None);
                 wire_preview.set(None);
@@ -1783,7 +1808,36 @@ fn App() -> impl IntoView {
                                     </div>
                                     <div class="gh-node-body" on:pointerdown=move |ev| ev.stop_propagation()>
                                         {match gkind {
-                                            GhKind::NumberSlider | GhKind::PointGrid | GhKind::Array | GhKind::Series | GhKind::Waffle | GhKind::Point | GhKind::Voronoi | GhKind::BrickJaali | GhKind::AnemoneLoop => {
+                                            GhKind::Point => {
+                                                let gid_s = gid_val.clone();
+                                                let gid_s2 = gid_val.clone();
+                                                view! {
+                                                    <div class="slider-row">
+                                                        <span>"PT"</span>
+                                                        <input
+                                                            type="range" min="-6.5" max="6.5" step="any" class="gh-slider"
+                                                            prop:value=move || format!("{:.3}", gh_attr_pos.get().0)
+                                                            on:input=move |ev| {
+                                                                if let Ok(v) = event_target_value(&ev).parse::<f64>() {
+                                                                    let (_, ay, az) = gh_attr_pos.get_untracked();
+                                                                    gh_attr_pos.set((v, ay, az));
+                                                                    gh_nodes.update(|list| {
+                                                                        if let Some(n) = list.iter_mut().find(|n| n.id == gid_s2) {
+                                                                            n.value = v;
+                                                                        }
+                                                                    });
+                                                                    let _ = &gid_s;
+                                                                }
+                                                            }
+                                                        />
+                                                        <span>{move || {
+                                                            let (ax, _, az) = gh_attr_pos.get();
+                                                            format!("{ax:.2},{az:.2}")
+                                                        }}</span>
+                                                    </div>
+                                                }.into_any()
+                                            }
+                                            GhKind::NumberSlider | GhKind::PointGrid | GhKind::Array | GhKind::Series | GhKind::Waffle | GhKind::Voronoi | GhKind::BrickJaali | GhKind::AnemoneLoop => {
                                                 let gid_s = gid_val.clone();
                                                 let gid_s2 = gid_val.clone();
                                                 let (s_min, s_max, s_step) = if gkind == GhKind::NumberSlider {
@@ -1813,7 +1867,7 @@ fn App() -> impl IntoView {
                                             }
                                             GhKind::Panel => view! {
                                                 <div style="color: var(--accent-teal);">
-                                                    {move || evaluate_gh_sandbox(&gh_nodes.get(), &gh_edges.get()).1}
+                                                    {move || evaluate_gh_sandbox_at(&gh_nodes.get(), &gh_edges.get(), Some(gh_attr_pos.get())).1}
                                                 </div>
                                             }.into_any(),
                                             _ => view! {
@@ -2821,6 +2875,14 @@ fn App() -> impl IntoView {
                                             if dragging_3d_handle.get_untracked() {
             dragging_3d_handle.set(false);
             three_pointer_up_3d();
+            let (ax, _, _) = gh_attr_pos.get_untracked();
+            gh_nodes.update(|list| {
+                for n in list.iter_mut() {
+                    if n.kind == GhKind::Point {
+                        n.value = ax;
+                    }
+                }
+            });
         }
         drag_mode.set(DragMode::None);
                                         }
@@ -2829,6 +2891,14 @@ fn App() -> impl IntoView {
                                         if dragging_3d_handle.get_untracked() {
             dragging_3d_handle.set(false);
             three_pointer_up_3d();
+            let (ax, _, _) = gh_attr_pos.get_untracked();
+            gh_nodes.update(|list| {
+                for n in list.iter_mut() {
+                    if n.kind == GhKind::Point {
+                        n.value = ax;
+                    }
+                }
+            });
         }
         drag_mode.set(DragMode::None);
                                     }
@@ -3147,7 +3217,7 @@ fn App() -> impl IntoView {
                     <button
                         class="hud-btn hud-btn--run"
                         on:click=move |_| {
-                            let (json, _) = evaluate_gh_sandbox(&gh_nodes.get_untracked(), &gh_edges.get_untracked());
+                            let (json, _) = evaluate_gh_sandbox_at(&gh_nodes.get_untracked(), &gh_edges.get_untracked(), Some(gh_attr_pos.get_untracked()));
                             three_update_gh_sandbox(&json);
                             three_focus_model("gh");
                             let gnodes = gh_nodes.get_untracked();
@@ -3192,16 +3262,6 @@ fn App() -> impl IntoView {
                         }
                     >
                         "Auto-Arrange"
-                    </button>
-                    <button
-                        class="hud-btn"
-                        title="Spawn default example graph"
-                        on:click=move |_| {
-                            gh_nodes.set(initial_gh_nodes());
-                            gh_edges.set(initial_gh_edges());
-                        }
-                    >
-                        "Spawn All"
                     </button>
                     <button
                         class="hud-btn"
@@ -3268,7 +3328,6 @@ fn App() -> impl IntoView {
                     >
                         "+ Result"
                     </button>
-                    <button class="hud-btn" on:click=move |_| spawn_all_categories()>"Spawn All"</button>
                     <button class="hud-btn" on:click=move |_| { cv_clean_mode.set(false); fit_cv_req.update(|s| *s += 1); }>"Auto-Arrange"</button>
                     <button
                         class=move || if cv_clean_mode.get() { "hud-btn is-active" } else { "hud-btn" }

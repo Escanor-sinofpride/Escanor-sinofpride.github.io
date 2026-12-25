@@ -23,6 +23,11 @@
     activeHandle: null,
     dragPlane: null,
     raycaster: null,
+    attrCircles: [],
+    attrBoxes: [],
+    attrPos: null,
+    attrStrength: 2.0,
+    attrDirty: false,
   };
 
   function easeOutCubic(t) {
@@ -353,6 +358,23 @@
       sim.lineGeo.attributes.position.needsUpdate = true;
     }
 
+    if (state.attrDirty && state.attrPos) {
+      const ax = state.attrPos.x;
+      const az = state.attrPos.z;
+      const s = state.attrStrength || 2.0;
+      for (const c of state.attrCircles) {
+        const d = Math.hypot(c.x - ax, c.z - az);
+        const r = Math.min(0.48, Math.max(0.12, 0.12 + (0.18 * s) / (1.0 + d * 0.75)));
+        c.mesh.scale.set(r, 1, r);
+      }
+      for (const b of state.attrBoxes) {
+        const d = Math.hypot(b.x - ax, b.z - az);
+        const sy = Math.min(3.8, Math.max(0.25, 0.3 + (s * 1.35) / (1.0 + d * 0.85)));
+        b.mesh.scale.y = sy;
+      }
+      state.attrDirty = false;
+    }
+
     state.renderer.render(state.scene, state.camera);
   }
 
@@ -433,13 +455,14 @@
     },
 
     orbitDelta(dx, dy) {
+      if (state.activeHandle) return;
       state.orbit.theta -= dx * 0.007;
       state.orbit.phi = Math.max(0.20, Math.min(1.50, state.orbit.phi - dy * 0.007));
       updateCamera();
     },
 
     zoomDelta(delta) {
-      if (!state.initialized) return;
+      if (!state.initialized || state.activeHandle) return;
       const factor = delta > 0 ? 1.12 : 0.89;
       state.orbit.radius = Math.max(2.5, Math.min(60.0, state.orbit.radius * factor));
       updateCamera();
@@ -476,10 +499,10 @@
       if (!state.raycaster.ray.intersectPlane(state.dragPlane, pt)) return true;
       const h = state.activeHandle;
       if (shiftKey) {
-        h.position.y = Math.max(0.05, Math.min(6.0, pt.y));
+        h.position.y = Math.max(0.05, Math.min(8.0, pt.y));
       } else {
-        h.position.x = Math.max(-6.5, Math.min(6.5, pt.x));
-        h.position.z = Math.max(-6.5, Math.min(6.5, pt.z));
+        h.position.x = Math.max(-12.0, Math.min(12.0, pt.x));
+        h.position.z = Math.max(-12.0, Math.min(12.0, pt.z));
       }
       if (h.userData.visual) {
         h.userData.visual.position.copy(h.position);
@@ -492,8 +515,13 @@
         state.bouncySim.vel[idx] = 0;
         state.bouncySim.vel[idx + 1] = 0;
         state.bouncySim.vel[idx + 2] = 0;
-      } else if (h.userData.kind === "attractor" && typeof window.__ghSyncPoint === "function") {
-        window.__ghSyncPoint(h.position.x);
+      } else if (h.userData.kind === "attractor") {
+        if (!state.attrPos) state.attrPos = new THREE.Vector3();
+        state.attrPos.copy(h.position);
+        state.attrDirty = true;
+        if (typeof window.__ghSyncPoint === "function") {
+          window.__ghSyncPoint(h.position.x, h.position.y, h.position.z);
+        }
       }
       return true;
     },
@@ -650,6 +678,10 @@
       state.bouncySim = null;
       state.handles = [];
       state.activeHandle = null;
+      state.attrCircles = [];
+      state.attrBoxes = [];
+      state.attrStrength = data.attrStrength || 2.0;
+      state.attrDirty = false;
 
       const isLight = state.isLight;
       const ptColor = isLight ? 0xd97706 : 0xfbbf24;
@@ -677,11 +709,22 @@
         });
         const edgeMat = new THREE.LineBasicMaterial({ color: boxColor });
         for (const b of data.boxes) {
-          const geo = new THREE.BoxGeometry(b.sx, b.sy, b.sz);
-          const mesh = new THREE.Mesh(geo, mat);
-          mesh.position.set(b.x, b.y + b.sy * 0.5, b.z);
-          mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat));
-          state.ghGroup.add(mesh);
+          if (b.attr) {
+            const geo = new THREE.BoxGeometry(b.sx, 1.0, b.sz);
+            geo.translate(0, 0.5, 0);
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(b.x, b.y, b.z);
+            mesh.scale.y = b.sy;
+            mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat));
+            state.ghGroup.add(mesh);
+            state.attrBoxes.push({ mesh, x: b.x, z: b.z });
+          } else {
+            const geo = new THREE.BoxGeometry(b.sx, b.sy, b.sz);
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(b.x, b.y + b.sy * 0.5, b.z);
+            mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat));
+            state.ghGroup.add(mesh);
+          }
         }
       }
 
@@ -698,15 +741,29 @@
 
       if (data.circles && data.circles.length > 0) {
         const cMat = new THREE.LineBasicMaterial({ color: waffleColor });
+        const segs = 28;
+        const unitPts = [];
+        for (let i = 0; i <= segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          unitPts.push(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)));
+        }
+        const unitGeo = new THREE.BufferGeometry().setFromPoints(unitPts);
         for (const c of data.circles) {
-          const pts = [];
-          const segs = 28;
-          for (let i = 0; i <= segs; i++) {
-            const a = (i / segs) * Math.PI * 2;
-            pts.push(new THREE.Vector3(c.x + Math.cos(a) * c.r, c.y, c.z + Math.sin(a) * c.r));
+          if (c.attr) {
+            const line = new THREE.Line(unitGeo, cMat);
+            line.position.set(c.x, c.y, c.z);
+            line.scale.set(c.r, 1, c.r);
+            state.ghGroup.add(line);
+            state.attrCircles.push({ mesh: line, x: c.x, z: c.z });
+          } else {
+            const pts = [];
+            for (let i = 0; i <= segs; i++) {
+              const a = (i / segs) * Math.PI * 2;
+              pts.push(new THREE.Vector3(c.x + Math.cos(a) * c.r, c.y, c.z + Math.sin(a) * c.r));
+            }
+            const geo = new THREE.BufferGeometry().setFromPoints(pts);
+            state.ghGroup.add(new THREE.Line(geo, cMat));
           }
-          const geo = new THREE.BufferGeometry().setFromPoints(pts);
-          state.ghGroup.add(new THREE.Line(geo, cMat));
         }
       }
 
@@ -979,6 +1036,7 @@
 
       if (data.attractor && Array.isArray(data.attractor)) {
         const [ax, ay, az] = data.attractor;
+        state.attrPos = new THREE.Vector3(ax, ay, az);
         const vis = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
         vis.position.set(ax, ay, az);
         const hit = new THREE.Mesh(new THREE.SphereGeometry(0.6, 8, 8), new THREE.MeshBasicMaterial({ visible: false }));
@@ -986,6 +1044,8 @@
         hit.userData = { kind: "attractor", visual: vis };
         state.ghGroup.add(vis, hit);
         state.handles.push(hit);
+      } else {
+        state.attrPos = null;
       }
 
       if (state.driftPoints) {
