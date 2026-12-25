@@ -2825,3 +2825,112 @@ body {
     justify-content: center;
   }
 }
+
+/* =========================================================
+   MY CV 2-STEP ONBOARDING GUIDE (MONOCHROME, POINTER-SAFE)
+   ========================================================= */
+.cv-guide-step1 {
+  position: fixed;
+  left: 16px;
+  bottom: 62px;
+  z-index: 44;
+  pointer-events: none;
+  color: #ffffff;
+  opacity: 0;
+  transform: translate3d(0, 12px, 0) scale(0.95);
+  transform-origin: left bottom;
+  transition: opacity 0.28s ease, transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cv-guide-step1.has-popover {
+  bottom: 222px;
+}
+
+:root[data-theme="light"] .cv-guide-step1 {
+  color: #000000;
+}
+
+.cv-guide-step1.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.cv-guide-step2 {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 45;
+  width: 244px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #ffffff;
+  background: var(--bg-void);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  box-shadow: var(--shadow-node);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(calc(var(--g2-x, 50vw) - 50%), calc(var(--g2-y, 90vh) - 100% - 4px), 0) scale(0.96);
+  transition: opacity 0.24s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-theme="light"] .cv-guide-step2 {
+  border-color: #000000;
+  color: #000000;
+}
+
+.cv-guide-step2.is-visible {
+  opacity: 1;
+  transform: translate3d(calc(var(--g2-x, 50vw) - 50%), calc(var(--g2-y, 90vh) - 100% - 12px), 0) scale(1);
+}
+
+.cv-guide-step2-arrow {
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  background: var(--bg-void);
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translate3d(calc(-50% + var(--g2-adx, 0px)), 0, 0) rotate(45deg);
+}
+
+@media (max-width: 1359px) {
+  .cv-guide-step1 {
+    left: max(12px, env(safe-area-inset-left));
+    bottom: calc(166px + env(safe-area-inset-bottom));
+  }
+  .cv-guide-step1.has-popover {
+    bottom: calc(326px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 767px) {
+  .cv-guide-step1 {
+    bottom: calc(190px + env(safe-area-inset-bottom));
+  }
+  .cv-guide-step1.has-popover {
+    bottom: calc(350px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cv-guide-step1 {
+    transform: none;
+    transition: opacity 0.16s ease;
+  }
+  .cv-guide-step1.is-visible {
+    transform: none;
+  }
+  .cv-guide-step2 {
+    transform: translate3d(calc(var(--g2-x, 50vw) - 50%), calc(var(--g2-y, 90vh) - 100% - 12px), 0);
+    transition: opacity 0.16s ease;
+  }
+  .cv-guide-step2.is-visible {
+    transform: translate3d(calc(var(--g2-x, 50vw) - 50%), calc(var(--g2-y, 90vh) - 100% - 12px), 0);
+  }
+}
