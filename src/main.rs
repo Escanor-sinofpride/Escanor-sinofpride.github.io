@@ -1469,7 +1469,6 @@ fn App() -> impl IntoView {
 
             <header class="top-bar">
                 <div class="brand-pill">
-                    <span class="brand-dot"></span>
                     <span class="brand-name">"Debansu Chatterjee | Portfolio"</span>
                 </div>
 
