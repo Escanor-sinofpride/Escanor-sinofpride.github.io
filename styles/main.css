@@ -2748,13 +2748,14 @@ body {
 
 .dave-cloud-hint {
   position: fixed;
-  left: max(20px, 6vw);
-  bottom: max(135px, env(safe-area-inset-bottom, 135px));
+  left: 0;
+  top: 0;
   z-index: 215;
   pointer-events: none;
   color: #ffffff;
   opacity: 0;
-  transform: translate3d(0, 10px, 0) scale(0.92);
+  transform: translate3d(var(--cloud-x, 24px), calc(var(--cloud-y, 200px) + 10px), 0) scale(0.92);
+  transform-origin: center bottom;
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.20s ease;
 }
 
@@ -2764,16 +2765,16 @@ body {
 
 .dave-cloud-hint.is-visible {
   opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
+  transform: translate3d(var(--cloud-x, 24px), var(--cloud-y, 200px), 0) scale(1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .dave-cloud-hint {
-    transform: none;
+    transform: translate3d(var(--cloud-x, 24px), var(--cloud-y, 200px), 0);
     transition: opacity 0.16s ease;
   }
   .dave-cloud-hint.is-visible {
-    transform: none;
+    transform: translate3d(var(--cloud-x, 24px), var(--cloud-y, 200px), 0);
   }
 }
 

@@ -144,6 +144,7 @@ pub fn IntroExperience(
     let pending_drag = RwSignal::new(Option::<(f64, f64)>::None);
 
     let stage_ref = NodeRef::<leptos::html::Div>::new();
+    let cloud_hint_ref = NodeRef::<leptos::html::Div>::new();
     let rig_svg_ref = NodeRef::<leptos::svg::Svg>::new();
     let blind_svg_ref = NodeRef::<leptos::svg::Svg>::new();
     let ctrl_svg_ref = NodeRef::<leptos::svg::Svg>::new();
@@ -457,7 +458,12 @@ pub fn IntroExperience(
 
             let open_scale = (st.vh * 0.85 / 390.0).min(st.vw * 0.90 / 280.0).max(0.85);
             let open_ty = (open_scale - 1.0) * 253.5;
-            let has_open_card = cur_page == IntroPage::FiveCards && active_card.get_untracked().is_some();
+            let open_card_idx = if cur_page == IntroPage::FiveCards {
+                active_card.get_untracked()
+            } else {
+                None
+            };
+            let has_open_card = open_card_idx.is_some();
 
             // Fingertip follows the pointer everywhere, including over the open card, buttons, and links
             let (aim_x, aim_y) = if st.dragging_string {
@@ -490,12 +496,19 @@ pub fn IntroExperience(
                 st.smooth_y += st.vel_y * dt;
             }
 
-            // Walk sideways to reach targets (body stays on side flank when card is open)
+            // Walk sideways to reach targets; on FiveCards map Dave's X directly to the clicked card side
             let walk_in_done = st.elapsed_secs >= 1.1 || reduced_motion;
             let mut desired_body_x = if !walk_in_done {
                 (st.vw * 0.36).clamp(130.0, (st.vw - 260.0).max(130.0))
-            } else if has_open_card {
-                (st.vw * 0.5 - 140.0 * open_scale - 72.0).clamp(64.0, (st.vw * 0.25).max(64.0))
+            } else if let Some(idx) = open_card_idx {
+                match idx {
+                    0 | 1 => (st.vw * 0.5 - 140.0 * open_scale - 72.0).clamp(64.0, (st.vw * 0.25).max(64.0)),
+                    2 => st.vw * 0.5,
+                    _ => (st.vw * 0.5 + 140.0 * open_scale + 72.0)
+                        .clamp((st.vw * 0.75).min(st.vw - 64.0), (st.vw - 64.0).max(64.0)),
+                }
+            } else if cur_page == IntroPage::FiveCards {
+                st.vw * 0.5
             } else if (st.smooth_x - st.body_x).abs() > 115.0 {
                 let offset = if st.smooth_x >= st.body_x { -100.0 } else { 100.0 };
                 (st.smooth_x + offset).clamp(80.0, (st.vw - 80.0).max(80.0))
@@ -781,6 +794,15 @@ pub fn IntroExperience(
                 "transform",
                 &format!("translate({:.1}, {:.1})", st.vw - 74.0, st.vh - 68.0),
             );
+
+            // Position the upright thought-cloud hint directly above Dave's head
+            if let Some(cloud_el) = cloud_hint_ref.get_untracked() {
+                let cx = (head_x - 105.0).clamp(12.0, (st.vw - 222.0).max(12.0));
+                let cy = (head_y - 124.0).clamp(12.0, (st.vh - 124.0).max(12.0));
+                let style = web_sys::HtmlElement::style(&cloud_el);
+                let _ = style.set_property("--cloud-x", &format!("{cx:.1}px"));
+                let _ = style.set_property("--cloud-y", &format!("{cy:.1}px"));
+            }
 
             // Update Spot-UV pointer light & open-card 85% viewport scale
             if cur_page != IntroPage::MeetDave {
@@ -1159,32 +1181,34 @@ pub fn IntroExperience(
                 </g>
             </svg>
 
-            // Top-level monochrome cloud hint callout anchored above Dave (z-index 215, above deck/cards)
+            // Top-level monochrome thought-cloud hint callout anchored directly above Dave's head (z-index 215)
             <div
+                node_ref=cloud_hint_ref
                 class="dave-cloud-hint"
                 class:is-visible=move || cloud_visible.get()
                 aria-hidden="true"
             >
-                <svg viewBox="0 0 210 108" width="196" height="100" fill="none">
+                <svg viewBox="0 0 210 112" width="210" height="112" fill="none">
                     <path
-                        d="M 46 66 C 24 66 16 48 26 34 C 24 18 46 10 64 20 C 78 6 114 6 128 20 C 148 12 174 22 174 40 C 188 48 182 68 162 68 L 52 68 Z"
+                        d="M 52 68 C 28 68 18 50 28 34 C 26 16 48 8 68 18 C 82 4 128 4 142 18 C 162 8 184 18 182 34 C 194 48 184 68 158 68 Z"
                         fill="var(--bg-void)"
                         stroke="currentColor"
                         stroke-width="2.2"
                         stroke-linejoin="round"
                     />
-                    <circle cx="52" cy="82" r="5.5" fill="var(--bg-void)" stroke="currentColor" stroke-width="2.0" />
-                    <circle cx="38" cy="94" r="3.5" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.8" />
+                    <circle cx="105" cy="82" r="5.5" fill="var(--bg-void)" stroke="currentColor" stroke-width="2.0" />
+                    <circle cx="102" cy="94" r="3.8" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.8" />
+                    <circle cx="100" cy="104" r="2.4" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.6" />
                     <text
-                        x="100"
+                        x="105"
                         y="44"
                         text-anchor="middle"
                         fill="currentColor"
                         font-family="'JetBrains Mono', monospace"
-                        font-size="11.5"
+                        font-size="12"
                         font-weight="600"
                     >
-                        {if is_touch_device { "Double-tap to enter" } else { "Double-click to enter" }}
+                        {if is_touch_device { "Double-tap" } else { "Double-click" }}
                     </text>
                 </svg>
             </div>
