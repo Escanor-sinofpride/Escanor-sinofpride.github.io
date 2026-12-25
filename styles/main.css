@@ -104,10 +104,10 @@ body {
 /* Top Header Bar */
 .top-bar {
   position: fixed;
-  top: 14px;
-  left: 18px;
-  right: 18px;
-  z-index: 30;
+  top: max(14px, env(safe-area-inset-top));
+  left: max(18px, env(safe-area-inset-left));
+  right: max(18px, env(safe-area-inset-right));
+  z-index: 210;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -402,6 +402,7 @@ body {
 .ports-col {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .ports-col--in {
@@ -414,6 +415,7 @@ body {
 
 .port-row {
   height: 22px;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -433,6 +435,7 @@ body {
   border-radius: 50%;
   border: 2px solid var(--bg-void);
   cursor: crosshair;
+  touch-action: none;
   flex-shrink: 0;
   transition: transform 0.12s ease;
 }
@@ -446,6 +449,8 @@ body {
   font-size: 9.5px;
   color: var(--text-secondary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .port-extrude-btn {
@@ -461,6 +466,7 @@ body {
   border: 1px solid rgba(56, 189, 248, 0.45);
   color: var(--accent-blue);
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .port-extrude-btn:hover {
@@ -2590,6 +2596,40 @@ body {
   touch-action: manipulation;
 }
 
+/* Stacked Bottom Bar when 3 groups don't fit on 1 row (tablet, Android landscape, phone) */
+@media (max-width: 1359px) {
+  .bottom-hud {
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    margin: 0 auto;
+    width: fit-content;
+    max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    flex-wrap: wrap;
+    justify-content: center;
+    overflow-x: visible;
+  }
+  .mode-switch-dock {
+    bottom: calc(60px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .hud-group {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .model-dock {
+    left: max(12px, env(safe-area-inset-left));
+    bottom: calc(114px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    flex-wrap: wrap;
+  }
+  .model-popover {
+    left: max(12px, env(safe-area-inset-left));
+    bottom: calc(162px + env(safe-area-inset-bottom));
+  }
+}
+
 @media (max-width: 1023px) {
   .top-bar {
     padding-top: max(8px, env(safe-area-inset-top));
@@ -2603,19 +2643,24 @@ body {
     width: 172px;
     top: 56px;
     right: max(10px, env(safe-area-inset-right));
-    max-height: calc(100dvh - 185px);
+    max-height: calc(100dvh - 210px);
   }
   .inspector-drawer {
     width: min(340px, 44vw);
-    max-height: calc(100dvh - 140px);
+    max-height: calc(100dvh - 180px);
   }
-  .bottom-hud {
-    max-width: calc(100vw - 24px);
-    right: max(12px, env(safe-area-inset-right));
-    bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 599px) {
+  .brand-pill {
+    max-width: calc(100vw - 104px);
+    padding: 6px 10px;
   }
-  .mode-switch-dock {
-    bottom: max(58px, calc(50px + env(safe-area-inset-bottom)));
+  .brand-name {
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 
@@ -2638,23 +2683,14 @@ body {
   .gh-templates-dock {
     display: none;
   }
-  .mode-switch-dock {
-    bottom: 64px;
-    left: 50%;
-    transform: translateX(-50%);
+  .bottom-hud {
+    bottom: calc(64px + env(safe-area-inset-bottom));
   }
   .model-dock {
-    bottom: 10px;
-    left: 8px;
-    max-width: 44vw;
-    overflow-x: auto;
-    padding: 4px 6px;
+    bottom: calc(134px + env(safe-area-inset-bottom));
   }
-  .bottom-hud {
-    bottom: 10px;
-    right: 8px;
-    max-width: 50vw;
-    padding: 4px 6px;
+  .model-popover {
+    bottom: calc(192px + env(safe-area-inset-bottom));
   }
   .fan-card {
     transform-origin: center center;

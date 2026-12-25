@@ -20,8 +20,9 @@ use crate::data::{
     MTECH_BOOK_PDF_URL, SHEET_PROJECTS, SKILL_RATINGS, STAGES,
 };
 use crate::graph::{
-    compute_all_wired_3d_kinds, compute_traced_nodes, draw_graph_canvas, effective_node_height,
-    evaluate_result_viewer, hit_test_edge, port_position, CameraState, WirePreview,
+    compute_all_wired_3d_kinds, compute_traced_nodes, cv_port_key, draw_graph_canvas,
+    effective_node_height, evaluate_result_viewer, hit_test_edge, port_world_pos, CameraState,
+    WirePreview,
 };
 use crate::gh_sandbox::{
     auto_arrange_gh_nodes, evaluate_gh_sandbox, initial_gh_edges, initial_gh_nodes, node_status,
@@ -76,7 +77,6 @@ enum DragMode {
         from_node: String,
         from_port: usize,
         port_type: PortType,
-        spawn_kind: Option<NodeKind>,
     },
 }
 
@@ -118,17 +118,29 @@ fn apply_theme_to_dom(is_light: bool) {
 }
 
 fn screen_to_world(client_x: f64, client_y: f64, cam: CameraState) -> (f64, f64) {
+    let (c_left, c_top) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(".graph-canvas").ok().flatten())
+        .map(|c| {
+            let r = c.get_bounding_client_rect();
+            (r.left(), r.top())
+        })
+        .unwrap_or((0.0, 0.0));
     (
-        (client_x - cam.pan_x) / cam.zoom.max(0.1),
-        (client_y - cam.pan_y) / cam.zoom.max(0.1),
+        (client_x - c_left - cam.pan_x) / cam.zoom.max(0.1),
+        (client_y - c_top - cam.pan_y) / cam.zoom.max(0.1),
     )
 }
 
-/// Single coordinate authority for Grasshopper socket pin centers in world/canvas space.
-fn gh_socket_world_pos(n: &GhNode, is_out: bool, port_idx: usize) -> (f64, f64) {
-    let x = if is_out { n.x + 229.5 } else { n.x + 0.5 };
-    let y = n.y + 83.0 + (port_idx as f64) * 26.0;
-    (x, y)
+/// Unified GH port key matching `attr:data-port="{node_id}:{in|out}:{port_name}"`.
+fn gh_port_key(n: &GhNode, is_out: bool, port_idx: usize) -> Option<String> {
+    let name = if is_out {
+        n.kind.outputs().get(port_idx)?
+    } else {
+        n.kind.inputs().get(port_idx)?
+    };
+    let dir = if is_out { "out" } else { "in" };
+    Some(format!("{}:{}:{}", n.id, dir, name))
 }
 
 fn render_skills_visual(mode: SkillChartMode) -> AnyView {
@@ -222,7 +234,11 @@ fn App() -> impl IntoView {
     let reduced_motion = prefers_reduced_motion();
     let debug_enabled = web_sys::window()
         .and_then(|w| w.location().search().ok())
-        .map(|s| s.contains("debug=1"))
+        .map(|s| s.contains("debug=1") || s.contains("debug=ports"))
+        .unwrap_or(false);
+    let debug_ports_cross = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .map(|s| s.contains("debug=ports"))
         .unwrap_or(false);
     let is_light = RwSignal::new(load_initial_theme_is_light());
     apply_theme_to_dom(is_light.get_untracked());
@@ -730,11 +746,51 @@ fn App() -> impl IntoView {
             let _ = win.add_event_listener_with_callback_and_add_event_listener_options("touchstart", on_touch_start.as_ref().unchecked_ref(), &opts);
             let _ = win.add_event_listener_with_callback_and_add_event_listener_options("touchmove", on_touch_move.as_ref().unchecked_ref(), &opts);
             let _ = win.add_event_listener_with_callback_and_add_event_listener_options("touchend", on_touch_end.as_ref().unchecked_ref(), &opts);
+
+            // Recalculate wire positions after fonts finish loading
+            if let Some(doc) = win.document() {
+                if let Ok(fonts) = js_sys::Reflect::get(&doc, &"fonts".into()) {
+                    if let Ok(ready) = js_sys::Reflect::get(&fonts, &"ready".into()) {
+                        if let Ok(promise) = ready.dyn_into::<js_sys::Promise>() {
+                            let cb = Closure::once(Box::new(move |_| {
+                                camera.update(|_| {});
+                            }) as Box<dyn FnOnce(wasm_bindgen::JsValue)>);
+                            let _ = promise.then(&cb);
+                            cb.forget();
+                        }
+                    }
+                }
+            }
         }
         on_touch_start.forget();
         on_touch_move.forget();
         on_touch_end.forget();
     }
+
+    // Attach ResizeObserver to every node card so reflows/collapses/resizes trigger immediate wire updates
+    Effect::new(move |_| {
+        let _ = nodes.get();
+        let _ = gh_nodes.get();
+        let _ = workspace_mode.get();
+        let ro_cb = Closure::wrap(Box::new(move |_entries: js_sys::Array, _obs: web_sys::ResizeObserver| {
+            camera.update(|_| {});
+        }) as Box<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>);
+        if let Ok(ro) = web_sys::ResizeObserver::new(ro_cb.as_ref().unchecked_ref()) {
+            if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                if let Ok(list) = doc.query_selector_all(".node-card, .gh-node") {
+                    for i in 0..list.length() {
+                        if let Some(node) = list.item(i) {
+                            if let Ok(el) = node.dyn_into::<web_sys::Element>() {
+                                ro.observe(&el);
+                            }
+                        }
+                    }
+                }
+            }
+            ro_cb.forget();
+            std::mem::forget(ro);
+        }
+    });
 
     // 60fps 2D wire overlay loop
     {
@@ -853,60 +909,67 @@ fn App() -> impl IntoView {
                                     gx += step;
                                 }
 
-                                let _ = ctx.set_transform(
-                                    dpr * cam.zoom,
-                                    0.0,
-                                    0.0,
-                                    dpr * cam.zoom,
-                                    dpr * cam.pan_x,
-                                    dpr * cam.pan_y,
-                                );
+                                let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
+                                let _ = ctx.translate(cam.pan_x, cam.pan_y);
+                                let _ = ctx.scale(cam.zoom, cam.zoom);
                                 let gnodes = gh_nodes.get_untracked();
                                 let gedges = gh_edges.get_untracked();
                                 ctx.set_line_width(2.1);
                                 for (e_idx, e) in gedges.iter().enumerate() {
-                                    if let (Some(fn_n), Some(tn_n)) = (
+                                    let (Some(fn_n), Some(tn_n)) = (
                                         gnodes.iter().find(|n| n.id == e.from_id),
                                         gnodes.iter().find(|n| n.id == e.to_id),
-                                    ) {
-                                        let wire_col = match fn_n.kind.tab() {
-                                            GhTab::Params => if light { "#0284c7" } else { "#38bdf8" },
-                                            GhTab::Geometry => if light { "#0d9488" } else { "#2dd4bf" },
-                                            GhTab::Transform => if light { "#7c3aed" } else { "#a855f7" },
-                                            GhTab::Attractor => if light { "#ea580c" } else { "#fb923c" },
-                                        };
-                                        ctx.set_stroke_style_str(wire_col);
-                                        let (x0, y0) = gh_socket_world_pos(fn_n, true, e.from_port);
-                                        let (x3, y3) = gh_socket_world_pos(tn_n, false, e.to_port);
-                                        let dx = ((x3 - x0).abs() * 0.5).max(52.0);
-                                        let sag = ((x3 - x0).abs() * 0.04).min(18.0);
-                                        let x1 = x0 + dx;
-                                        let y1 = y0 + sag;
-                                        let x2 = x3 - dx;
-                                        let y2 = y3 + sag;
-                                        ctx.begin_path();
-                                        ctx.move_to(x0, y0);
-                                        ctx.bezier_curve_to(x1, y1, x2, y2, x3, y3);
-                                        ctx.stroke();
+                                    ) else {
+                                        continue;
+                                    };
+                                    let (Some(k0), Some(k3)) = (
+                                        gh_port_key(fn_n, true, e.from_port),
+                                        gh_port_key(tn_n, false, e.to_port),
+                                    ) else {
+                                        continue;
+                                    };
+                                    let (Some((x0, y0)), Some((x3, y3))) = (
+                                        port_world_pos(&k0, cam),
+                                        port_world_pos(&k3, cam),
+                                    ) else {
+                                        continue;
+                                    };
+                                    let wire_col = match fn_n.kind.tab() {
+                                        GhTab::Params => if light { "#0284c7" } else { "#38bdf8" },
+                                        GhTab::Geometry => if light { "#0d9488" } else { "#2dd4bf" },
+                                        GhTab::Transform => if light { "#7c3aed" } else { "#a855f7" },
+                                        GhTab::Attractor => if light { "#ea580c" } else { "#fb923c" },
+                                    };
+                                    ctx.set_stroke_style_str(wire_col);
+                                    let dx = ((x3 - x0).abs() * 0.5).max(52.0);
+                                    let sag = ((x3 - x0).abs() * 0.04).min(18.0);
+                                    let x1 = x0 + dx;
+                                    let y1 = y0 + sag;
+                                    let x2 = x3 - dx;
+                                    let y2 = y3 + sag;
+                                    ctx.begin_path();
+                                    ctx.move_to(x0, y0);
+                                    ctx.bezier_curve_to(x1, y1, x2, y2, x3, y3);
+                                    ctx.stroke();
 
-                                        // Animated data-flow pulse along wire (synced Desktop & Mobile)
-                                        if !reduced_motion {
-                                            let t = (time_sec * 0.48 + (e_idx as f64) * 0.19) % 1.0;
-                                            let mt = 1.0 - t;
-                                            let px = mt * mt * mt * x0 + 3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t * x3;
-                                            let py = mt * mt * mt * y0 + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * y3;
-                                            ctx.set_fill_style_str(wire_col);
-                                            ctx.begin_path();
-                                            ctx.arc(px, py, 3.2, 0.0, std::f64::consts::TAU).ok();
-                                            ctx.fill();
-                                        }
+                                    // Animated data-flow pulse along wire (synced Desktop & Mobile)
+                                    if !reduced_motion {
+                                        let t = (time_sec * 0.48 + (e_idx as f64) * 0.19) % 1.0;
+                                        let mt = 1.0 - t;
+                                        let px = mt * mt * mt * x0 + 3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t * x3;
+                                        let py = mt * mt * mt * y0 + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * y3;
+                                        ctx.set_fill_style_str(wire_col);
+                                        ctx.begin_path();
+                                        ctx.arc(px, py, 3.2, 0.0, std::f64::consts::TAU).ok();
+                                        ctx.fill();
                                     }
                                 }
                                 if let Some((ref src_id, src_port, src_is_out, cached_x0, cached_y0, x1, y1, snapped)) = gh_wire_drag.get_untracked() {
                                     let (x0, y0) = gnodes
                                         .iter()
                                         .find(|n| n.id == *src_id)
-                                        .map(|n| gh_socket_world_pos(n, src_is_out, src_port))
+                                        .and_then(|n| gh_port_key(n, src_is_out, src_port))
+                                        .and_then(|k| port_world_pos(&k, cam))
                                         .unwrap_or((cached_x0, cached_y0));
                                     ctx.set_stroke_style_str(if snapped {
                                         if light { "#ea580c" } else { "#fbbf24" }
@@ -978,7 +1041,7 @@ fn App() -> impl IntoView {
         }
 
         if let Some(hit_edge_id) =
-            hit_test_edge(wx, wy, &nodes.get_untracked(), &edges.get_untracked())
+            hit_test_edge(wx, wy, &nodes.get_untracked(), &edges.get_untracked(), cur)
         {
             edges.update(|list| list.retain(|e| e.id != hit_edge_id));
             return;
@@ -1077,12 +1140,15 @@ fn App() -> impl IntoView {
                             continue;
                         }
                         for (in_idx, _) in target.inputs.iter().enumerate() {
-                            let (px, py) = port_position(&target, false, in_idx);
-                            let d = (px - wx).hypot(py - wy);
-                            if d < best_d {
-                                best_d = d;
-                                wx = px;
-                                wy = py;
+                            if let Some(k) = cv_port_key(&target, false, in_idx) {
+                                if let Some((px, py)) = port_world_pos(&k, cur) {
+                                    let d = (px - wx).hypot(py - wy);
+                                    if d < best_d {
+                                        best_d = d;
+                                        wx = px;
+                                        wy = py;
+                                    }
+                                }
                             }
                         }
                     }
@@ -1109,7 +1175,6 @@ fn App() -> impl IntoView {
                 from_node,
                 from_port,
                 port_type,
-                spawn_kind,
             } => {
                 let cur = camera.get_untracked();
                 let (wx, wy) = screen_to_world(ev.client_x() as f64, ev.client_y() as f64, cur);
@@ -1120,30 +1185,33 @@ fn App() -> impl IntoView {
                         continue;
                     }
                     for (in_idx, _) in target.inputs.iter().enumerate() {
-                        let (px, py) = port_position(target, false, in_idx);
-                        if (px - wx).hypot(py - wy) <= 28.0 {
-                            let exists = edges.get_untracked().iter().any(|e| {
-                                e.from_node == from_node
-                                    && e.from_port == from_port
-                                    && e.to_node == target.id
-                                    && e.to_port == in_idx
-                            });
-                            if !exists {
-                                let uid = next_uid.get_untracked();
-                                next_uid.set(uid + 1);
-                                edges.update(|list| {
-                                    list.push(PatchEdge {
-                                        id: format!("edge_{}", uid),
-                                        from_node: from_node.clone(),
-                                        from_port,
-                                        to_node: target.id.clone(),
-                                        to_port: in_idx,
-                                        port_type,
+                        if let Some(k) = cv_port_key(target, false, in_idx) {
+                            if let Some((px, py)) = port_world_pos(&k, cur) {
+                                if (px - wx).hypot(py - wy) <= 28.0 {
+                                    let exists = edges.get_untracked().iter().any(|e| {
+                                        e.from_node == from_node
+                                            && e.from_port == from_port
+                                            && e.to_node == target.id
+                                            && e.to_port == in_idx
                                     });
-                                });
+                                    if !exists {
+                                        let uid = next_uid.get_untracked();
+                                        next_uid.set(uid + 1);
+                                        edges.update(|list| {
+                                            list.push(PatchEdge {
+                                                id: format!("edge_{}", uid),
+                                                from_node: from_node.clone(),
+                                                from_port,
+                                                to_node: target.id.clone(),
+                                                to_port: in_idx,
+                                                port_type,
+                                            });
+                                        });
+                                    }
+                                    connected = true;
+                                    break;
+                                }
                             }
-                            connected = true;
-                            break;
                         }
                     }
                     if connected {
@@ -1151,15 +1219,6 @@ fn App() -> impl IntoView {
                     }
                 }
 
-                if !connected && spawn_kind.is_some() {
-                    extrude_from_port(
-                        from_node,
-                        from_port,
-                        port_type,
-                        spawn_kind,
-                        Some((wx, wy - 70.0)),
-                    );
-                }
                 wire_preview.set(None);
             }
             _ => {}
@@ -1180,10 +1239,13 @@ fn App() -> impl IntoView {
                 }
                 let count = if src_is_out { target.kind.inputs().len() } else { target.kind.outputs().len() };
                 for idx in 0..count {
-                    let (px, py) = gh_socket_world_pos(&target, !src_is_out, idx);
-                    let d = (px - wx).hypot(py - wy);
-                    if d <= 28.0 && best.as_ref().map(|b| d < b.2).unwrap_or(true) {
-                        best = Some((target.id.clone(), idx, d));
+                    if let Some(k) = gh_port_key(&target, !src_is_out, idx) {
+                        if let Some((px, py)) = port_world_pos(&k, cur) {
+                            let d = (px - wx).hypot(py - wy);
+                            if d <= 28.0 && best.as_ref().map(|b| d < b.2).unwrap_or(true) {
+                                best = Some((target.id.clone(), idx, d));
+                            }
+                        }
                     }
                 }
             }
@@ -1289,6 +1351,7 @@ fn App() -> impl IntoView {
             on:pointerdown=move |ev: web_sys::PointerEvent| {
                 gh_ctx_menu.set(None);
                 gh_search.set(None);
+                active_model_pop.set(None);
                 on_vp_pointer_down(ev);
             }
             class:is-wiring=move || gh_wire_drag.get().is_some()
@@ -1317,14 +1380,17 @@ fn App() -> impl IntoView {
                         }
                         let count = if src_is_out { target.kind.inputs().len() } else { target.kind.outputs().len() };
                         for idx in 0..count {
-                            let (px, py) = gh_socket_world_pos(&target, !src_is_out, idx);
-                            let d = (px - wx).hypot(py - wy);
-                            if d <= best_d {
-                                best_d = d;
-                                wx = px;
-                                wy = py;
-                                snapped = true;
-                                hover_hit = Some((target.id.clone(), idx, !src_is_out));
+                            if let Some(k) = gh_port_key(&target, !src_is_out, idx) {
+                                if let Some((px, py)) = port_world_pos(&k, cur) {
+                                    let d = (px - wx).hypot(py - wy);
+                                    if d <= best_d {
+                                        best_d = d;
+                                        wx = px;
+                                        wy = py;
+                                        snapped = true;
+                                        hover_hit = Some((target.id.clone(), idx, !src_is_out));
+                                    }
+                                }
                             }
                         }
                     }
@@ -1457,10 +1523,13 @@ fn App() -> impl IntoView {
             <header class="top-bar">
                 <div class="brand-pill">
                     <span class="brand-dot"></span>
-                    <span class="brand-name">"Debanshu Chatterjee Portfolio"</span>
+                    <span class="brand-name">"Debansu Chatterjee | Portfolio"</span>
                 </div>
 
-                <div class="top-right-group">
+                <div
+                    class="top-right-group"
+                    style=move || if story_stage.get() == StoryStage::Intro { "display:none;" } else { "" }
+                >
                     <Show when=move || story_stage.get() == StoryStage::Workspace && workspace_mode.get() == WorkspaceMode::GhInterface>
                         <button
                             class="skip-btn"
@@ -1681,7 +1750,7 @@ fn App() -> impl IntoView {
                                                 let gid_in = gid_base.clone();
                                                 let gid_in_pd = gid_base.clone();
                                                 let gid_in_hv = gid_base.clone();
-                                                let port_attr = format!("{}:0:{}", gid_base, pi);
+                                                let port_attr = format!("{}:in:{}", gid_base, pname);
                                                 view! {
                                                     <button
                                                         class="gh-port-btn"
@@ -1700,8 +1769,9 @@ fn App() -> impl IntoView {
                                                             if let Some(n) = gh_nodes.get_untracked().into_iter().find(|n| n.id == gid_in_pd) {
                                                                 let cur = camera.get_untracked();
                                                                 let (wx, wy) = screen_to_world(ev.client_x() as f64, ev.client_y() as f64, cur);
-                                                                let (x0, y0) = gh_socket_world_pos(&n, false, pi);
-                                                                gh_wire_drag.set(Some((gid_in_pd.clone(), pi, false, x0, y0, wx, wy, false)));
+                                                                if let Some((x0, y0)) = gh_port_key(&n, false, pi).and_then(|k| port_world_pos(&k, cur)) {
+                                                                    gh_wire_drag.set(Some((gid_in_pd.clone(), pi, false, x0, y0, wx, wy, false)));
+                                                                }
                                                             }
                                                         }
                                                         on:click=move |ev: web_sys::MouseEvent| {
@@ -1732,7 +1802,20 @@ fn App() -> impl IntoView {
                                                             }
                                                         }
                                                     >
-                                                        <span><span class="gh-pin-notch" data-gh-port=port_attr></span></span>
+                                                        <span><span
+                                                            class="gh-pin-notch"
+                                                            attr:data-port=port_attr
+                                                            style=move || {
+                                                                let light = is_light.get();
+                                                                let col = match gkind.tab() {
+                                                                    GhTab::Params => if light { "#0284c7" } else { "#38bdf8" },
+                                                                    GhTab::Geometry => if light { "#0d9488" } else { "#2dd4bf" },
+                                                                    GhTab::Transform => if light { "#7c3aed" } else { "#a855f7" },
+                                                                    GhTab::Attractor => if light { "#ea580c" } else { "#fb923c" },
+                                                                };
+                                                                format!("border-color: {col};")
+                                                            }
+                                                        ></span></span>
                                                         <span>{*pname}</span>
                                                     </button>
                                                 }
@@ -1744,7 +1827,7 @@ fn App() -> impl IntoView {
                                                 let gid_out2 = gid_base.clone();
                                                 let gid_out_pd = gid_base.clone();
                                                 let gid_out_hv = gid_base.clone();
-                                                let port_attr_out = format!("{}:1:{}", gid_base, po);
+                                                let port_attr_out = format!("{}:out:{}", gid_base, pname);
                                                 view! {
                                                     <button
                                                         class=move || {
@@ -1764,14 +1847,28 @@ fn App() -> impl IntoView {
                                                             if let Some(n) = gh_nodes.get_untracked().into_iter().find(|n| n.id == gid_out_pd) {
                                                                 let cur = camera.get_untracked();
                                                                 let (wx, wy) = screen_to_world(ev.client_x() as f64, ev.client_y() as f64, cur);
-                                                                let (x0, y0) = gh_socket_world_pos(&n, true, po);
-                                                                gh_wire_drag.set(Some((gid_out_pd.clone(), po, true, x0, y0, wx, wy, false)));
+                                                                if let Some((x0, y0)) = gh_port_key(&n, true, po).and_then(|k| port_world_pos(&k, cur)) {
+                                                                    gh_wire_drag.set(Some((gid_out_pd.clone(), po, true, x0, y0, wx, wy, false)));
+                                                                }
                                                             }
                                                         }
                                                         on:click=move |_| gh_wire_from.set(Some((gid_out.clone(), po)))
                                                     >
                                                         <span>{*pname}</span>
-                                                        <span><span class="gh-pin-notch" data-gh-port=port_attr_out></span></span>
+                                                        <span><span
+                                                            class="gh-pin-notch"
+                                                            attr:data-port=port_attr_out
+                                                            style=move || {
+                                                                let light = is_light.get();
+                                                                let col = match gkind.tab() {
+                                                                    GhTab::Params => if light { "#0284c7" } else { "#38bdf8" },
+                                                                    GhTab::Geometry => if light { "#0d9488" } else { "#2dd4bf" },
+                                                                    GhTab::Transform => if light { "#7c3aed" } else { "#a855f7" },
+                                                                    GhTab::Attractor => if light { "#ea580c" } else { "#fb923c" },
+                                                                };
+                                                                format!("border-color: {col};")
+                                                            }
+                                                        ></span></span>
                                                     </button>
                                                 }
                                             }).collect_view()}
@@ -2498,6 +2595,7 @@ fn App() -> impl IntoView {
                                                 <div class="port-row port-row--in">
                                                     <span
                                                         class="port-dot"
+                                                        attr:data-port=format!("{}:in:{}", nid_disc, port_label)
                                                         style=move || format!("background: {};", port_type.color(is_light.get()))
                                                         title=format!("Input: {port_label}")
                                                     ></span>
@@ -2558,27 +2656,31 @@ fn App() -> impl IntoView {
                                                     <span class="port-label">{port_label.clone()}</span>
                                                     <span
                                                         class="port-dot"
+                                                        attr:data-port=format!("{}:out:{}", nid_drag, port_label)
                                                         style=move || format!("background: {};", port_type.color(is_light.get()))
                                                         title=format!("Drag wire from {port_label}")
                                                         on:pointerdown=move |ev: web_sys::PointerEvent| {
                                                             ev.stop_propagation();
+                                                            if let Some(vp_el) = vp_ref.get_untracked() {
+                                                                let _ = vp_el.set_pointer_capture(ev.pointer_id());
+                                                            }
                                                             if let Some(n) = nodes.get_untracked().into_iter().find(|n| n.id == nid_drag) {
-                                                                let (sx, sy) = port_position(&n, true, idx);
                                                                 let cur = camera.get_untracked();
-                                                                let (wx, wy) = screen_to_world(ev.client_x() as f64, ev.client_y() as f64, cur);
-                                                                wire_preview.set(Some(WirePreview {
-                                                                    start_x: sx,
-                                                                    start_y: sy,
-                                                                    end_x: wx,
-                                                                    end_y: wy,
-                                                                    color: port_type.color(is_light.get_untracked()),
-                                                                }));
-                                                                drag_mode.set(DragMode::Wire {
-                                                                    from_node: nid_drag.clone(),
-                                                                    from_port: idx,
-                                                                    port_type,
-                                                                    spawn_kind,
-                                                                });
+                                                                if let Some((sx, sy)) = cv_port_key(&n, true, idx).and_then(|k| port_world_pos(&k, cur)) {
+                                                                    let (wx, wy) = screen_to_world(ev.client_x() as f64, ev.client_y() as f64, cur);
+                                                                    wire_preview.set(Some(WirePreview {
+                                                                        start_x: sx,
+                                                                        start_y: sy,
+                                                                        end_x: wx,
+                                                                        end_y: wy,
+                                                                        color: port_type.color(is_light.get_untracked()),
+                                                                    }));
+                                                                    drag_mode.set(DragMode::Wire {
+                                                                        from_node: nid_drag.clone(),
+                                                                        from_port: idx,
+                                                                        port_type,
+                                                                    });
+                                                                }
                                                             }
                                                         }
                                                     ></span>
@@ -2837,8 +2939,8 @@ fn App() -> impl IntoView {
                 })
             }}
 
-            // Bottom-Left Per-Model 3D Controls Dock (visible in Workspace)
-            <Show when=move || story_stage.get() == StoryStage::Workspace>
+            // Bottom-Left Per-Model 3D Controls Dock (MY CV only; closed by default)
+            <Show when=move || story_stage.get() == StoryStage::Workspace && workspace_mode.get() == WorkspaceMode::MyCv>
                 <div class="model-dock" on:pointerdown=move |ev| ev.stop_propagation()>
                     {move || model_cfgs.get().into_iter().map(|(key, label, color, vis, _, _, _)| {
                         let k1 = key.clone();
@@ -3109,18 +3211,20 @@ fn App() -> impl IntoView {
                                         gh_nodes.get().into_iter().flat_map(|n| {
                                             let mut items = Vec::new();
                                             for (pi, _) in n.kind.inputs().iter().enumerate() {
-                                                let (wx, wy) = gh_socket_world_pos(&n, false, pi);
-                                                let sx = wx * cam.zoom + cam.pan_x;
-                                                let sy = wy * cam.zoom + cam.pan_y;
-                                                let snapped = hover.as_ref().map(|h| h.0 == n.id && h.1 == pi && !h.2).unwrap_or(false);
-                                                items.push((sx, sy, wx, wy, snapped));
+                                                if let Some((wx, wy)) = gh_port_key(&n, false, pi).and_then(|k| port_world_pos(&k, cam)) {
+                                                    let sx = wx * cam.zoom + cam.pan_x;
+                                                    let sy = wy * cam.zoom + cam.pan_y;
+                                                    let snapped = hover.as_ref().map(|h| h.0 == n.id && h.1 == pi && !h.2).unwrap_or(false);
+                                                    items.push((sx, sy, wx, wy, snapped));
+                                                }
                                             }
                                             for (po, _) in n.kind.outputs().iter().enumerate() {
-                                                let (wx, wy) = gh_socket_world_pos(&n, true, po);
-                                                let sx = wx * cam.zoom + cam.pan_x;
-                                                let sy = wy * cam.zoom + cam.pan_y;
-                                                let snapped = hover.as_ref().map(|h| h.0 == n.id && h.1 == po && h.2).unwrap_or(false);
-                                                items.push((sx, sy, wx, wy, snapped));
+                                                if let Some((wx, wy)) = gh_port_key(&n, true, po).and_then(|k| port_world_pos(&k, cam)) {
+                                                    let sx = wx * cam.zoom + cam.pan_x;
+                                                    let sy = wy * cam.zoom + cam.pan_y;
+                                                    let snapped = hover.as_ref().map(|h| h.0 == n.id && h.1 == po && h.2).unwrap_or(false);
+                                                    items.push((sx, sy, wx, wy, snapped));
+                                                }
                                             }
                                             items
                                         }).map(|(sx, sy, wx, wy, snapped)| view! {
@@ -3132,6 +3236,16 @@ fn App() -> impl IntoView {
                                                     stroke-width="1" stroke-dasharray="3 3"
                                                 />
                                                 <circle cx=format!("{sx:.1}") cy=format!("{sy:.1}") r="2.5" fill="#f43f5e" />
+                                                {if debug_ports_cross {
+                                                    Some(view! {
+                                                        <g stroke="#ef4444" stroke-width="1.5">
+                                                            <line x1=format!("{:.1}", sx - 6.0) y1=format!("{sy:.1}") x2=format!("{:.1}", sx + 6.0) y2=format!("{sy:.1}") />
+                                                            <line x1=format!("{sx:.1}") y1=format!("{:.1}", sy - 6.0) x2=format!("{sx:.1}") y2=format!("{:.1}", sy + 6.0) />
+                                                        </g>
+                                                    })
+                                                } else {
+                                                    None
+                                                }}
                                                 <text x=format!("{:.1}", sx + 6.0) y=format!("{:.1}", sy - 6.0) font-size="9" fill="#e2e8f0" font-family="monospace">
                                                     {format!("{},{}", wx.round() as i32, wy.round() as i32)}
                                                 </text>
@@ -3142,12 +3256,14 @@ fn App() -> impl IntoView {
                                         nodes.get().into_iter().flat_map(|n| {
                                             let mut items = Vec::new();
                                             for pi in 0..n.inputs.len() {
-                                                let (wx, wy) = port_position(&n, false, pi);
-                                                items.push((wx * cam.zoom + cam.pan_x, wy * cam.zoom + cam.pan_y, wx, wy));
+                                                if let Some((wx, wy)) = cv_port_key(&n, false, pi).and_then(|k| port_world_pos(&k, cam)) {
+                                                    items.push((wx * cam.zoom + cam.pan_x, wy * cam.zoom + cam.pan_y, wx, wy));
+                                                }
                                             }
                                             for po in 0..n.outputs.len() {
-                                                let (wx, wy) = port_position(&n, true, po);
-                                                items.push((wx * cam.zoom + cam.pan_x, wy * cam.zoom + cam.pan_y, wx, wy));
+                                                if let Some((wx, wy)) = cv_port_key(&n, true, po).and_then(|k| port_world_pos(&k, cam)) {
+                                                    items.push((wx * cam.zoom + cam.pan_x, wy * cam.zoom + cam.pan_y, wx, wy));
+                                                }
                                             }
                                             items
                                         }).map(|(sx, sy, wx, wy)| view! {
@@ -3158,6 +3274,16 @@ fn App() -> impl IntoView {
                                                     stroke-width="1" stroke-dasharray="3 3"
                                                 />
                                                 <circle cx=format!("{sx:.1}") cy=format!("{sy:.1}") r="2.5" fill="#f43f5e" />
+                                                {if debug_ports_cross {
+                                                    Some(view! {
+                                                        <g stroke="#ef4444" stroke-width="1.5">
+                                                            <line x1=format!("{:.1}", sx - 6.0) y1=format!("{sy:.1}") x2=format!("{:.1}", sx + 6.0) y2=format!("{sy:.1}") />
+                                                            <line x1=format!("{sx:.1}") y1=format!("{:.1}", sy - 6.0) x2=format!("{sx:.1}") y2=format!("{:.1}", sy + 6.0) />
+                                                        </g>
+                                                    })
+                                                } else {
+                                                    None
+                                                }}
                                                 <text x=format!("{:.1}", sx + 6.0) y=format!("{:.1}", sy - 6.0) font-size="9" fill="#e2e8f0" font-family="monospace">
                                                     {format!("{},{}", wx.round() as i32, wy.round() as i32)}
                                                 </text>
