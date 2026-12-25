@@ -349,42 +349,6 @@ pub fn draw_graph_canvas(
 
     let node_map: HashMap<&str, &PatchNode> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
 
-    // Animated ghost wire on first load when no edges are connected
-    if edges.is_empty() && wire_preview.is_none() {
-        if let (Some(cv), Some(rv)) = (node_map.get("CV_SOURCE"), node_map.get("RESULT_VIEWER_1")) {
-            let (x0, y0, x1, y1, x2, y2, x3, y3) = edge_control_points_live(cv, 1, rv, 0, camera);
-            let pulse = if reduced_motion {
-                0.65
-            } else {
-                0.35 + 0.45 * (time_sec * 2.4).sin().abs()
-            };
-            ctx.set_stroke_style_str(if is_light { "#0284c7" } else { "#38bdf8" });
-            ctx.set_global_alpha(pulse);
-            ctx.set_line_width(2.0);
-            let gd = js_sys::Array::new();
-            gd.push(&7.0.into());
-            gd.push(&5.0.into());
-            let _ = ctx.set_line_dash(&gd);
-            if !reduced_motion {
-                ctx.set_line_dash_offset(-time_sec * 28.0);
-            }
-            ctx.begin_path();
-            ctx.move_to(x0, y0);
-            ctx.bezier_curve_to(x1, y1, x2, y2, x3, y3);
-            ctx.stroke();
-            let _ = ctx.set_line_dash(&js_sys::Array::new());
-            ctx.set_line_dash_offset(0.0);
-
-            // "Drag to connect" label at midpoint
-            let mx = cubic_bezier(x0, x1, x2, x3, 0.5);
-            let my = cubic_bezier(y0, y1, y2, y3, 0.5) - 12.0;
-            ctx.set_global_alpha(0.92);
-            ctx.set_font("600 12px 'JetBrains Mono', monospace");
-            ctx.set_fill_style_str(if is_light { "#0284c7" } else { "#7dd3fc" });
-            let _ = ctx.fill_text("Drag to connect →", mx - 62.0, my);
-        }
-    }
-
     // Connected Bezier wires + particle pulses
     for (idx, edge) in edges.iter().enumerate() {
         let (Some(fn_node), Some(tn_node)) = (

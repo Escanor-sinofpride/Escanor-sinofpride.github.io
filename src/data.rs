@@ -692,12 +692,53 @@ pub fn create_category_node(kind: NodeKind, id: String, x: f64, y: f64) -> Patch
 }
 
 pub fn initial_nodes() -> Vec<PatchNode> {
-    vec![
-        create_root_cv_node(),
-        create_category_node(NodeKind::ResultViewer, "RESULT_VIEWER_1".into(), 560.0, 80.0),
-    ]
+    let cv = create_root_cv_node();
+    let mut nodes = Vec::with_capacity(10);
+    for (idx, port) in cv.outputs.iter().enumerate() {
+        if let Some(kind) = port.spawn_kind {
+            let uid = 10 + idx * 2;
+            nodes.push(create_category_node(
+                kind,
+                format!("{}_{}", kind.label(), uid),
+                450.0,
+                65.0 + (idx as f64) * 90.0,
+            ));
+        }
+    }
+    nodes.insert(0, cv);
+    nodes.push(create_category_node(
+        NodeKind::ResultViewer,
+        "RESULT_VIEWER_1".into(),
+        1220.0,
+        80.0,
+    ));
+    nodes
 }
 
 pub fn initial_edges() -> Vec<PatchEdge> {
-    vec![]
+    let cv = create_root_cv_node();
+    let mut edges = Vec::with_capacity(cv.outputs.len() * 2);
+    for (idx, port) in cv.outputs.iter().enumerate() {
+        if let Some(kind) = port.spawn_kind {
+            let uid = 10 + idx * 2;
+            let cat_id = format!("{}_{}", kind.label(), uid);
+            edges.push(PatchEdge {
+                id: format!("edge_init_{idx}"),
+                from_node: "CV_SOURCE".into(),
+                from_port: idx,
+                to_node: cat_id.clone(),
+                to_port: 0,
+                port_type: port.port_type,
+            });
+            edges.push(PatchEdge {
+                id: format!("edge_rv_init_{idx}"),
+                from_node: cat_id,
+                from_port: 0,
+                to_node: "RESULT_VIEWER_1".into(),
+                to_port: 0,
+                port_type: PortType::Data,
+            });
+        }
+    }
+    edges
 }

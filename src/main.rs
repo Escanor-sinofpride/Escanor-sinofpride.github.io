@@ -290,7 +290,9 @@ fn App() -> impl IntoView {
 
     let nodes = RwSignal::new(initial_nodes());
     let edges = RwSignal::new(initial_edges());
-    let next_uid = RwSignal::new(10_usize);
+    let next_uid = RwSignal::new(40_usize);
+    let cv_clean_mode = RwSignal::new(false);
+    let waffle_isolated = RwSignal::new(true);
 
     let param_count = RwSignal::new(8.0_f64);
     let param_twist = RwSignal::new(0.35_f64);
@@ -322,6 +324,9 @@ fn App() -> impl IntoView {
         if !in_intro && !three_inited.get_untracked() {
             three_inited.set(true);
             three_init("three-bg-canvas", is_light.get_untracked(), reduced_motion);
+            if workspace_mode.get_untracked() == WorkspaceMode::MyCv {
+                three_isolate_model("projects", 8.0, 0.35, 1.0);
+            }
         }
         three_set_paused(in_intro);
     });
@@ -331,14 +336,18 @@ fn App() -> impl IntoView {
         if story_stage.get() == StoryStage::Workspace && workspace_mode.get() == WorkspaceMode::GhInterface {
             let (json, _) = evaluate_gh_sandbox(&gh_nodes.get(), &gh_edges.get());
             three_update_gh_sandbox(&json);
-        } else if active_model_pop.get_untracked().is_none() {
-            let kinds_json = compute_all_wired_3d_kinds(&nodes.get(), &edges.get());
-            three_update_state(
-                &kinds_json,
-                param_count.get(),
-                param_twist.get(),
-                param_height.get(),
-            );
+        } else if story_stage.get() == StoryStage::Workspace && workspace_mode.get() == WorkspaceMode::MyCv {
+            if waffle_isolated.get() && active_model_pop.get_untracked().is_none() {
+                three_isolate_model("projects", param_count.get(), param_twist.get(), param_height.get());
+            } else if active_model_pop.get_untracked().is_none() {
+                let kinds_json = compute_all_wired_3d_kinds(&nodes.get(), &edges.get());
+                three_update_state(
+                    &kinds_json,
+                    param_count.get(),
+                    param_twist.get(),
+                    param_height.get(),
+                );
+            }
         }
     });
 
@@ -398,6 +407,50 @@ fn App() -> impl IntoView {
             }
         });
     };
+
+    let fit_cv_req = RwSignal::new(0_usize);
+    let compute_fit_camera = move || -> CameraState {
+        let vw = web_sys::window().and_then(|w| w.inner_width().ok()).and_then(|v| v.as_f64()).unwrap_or(1280.0);
+        let vh = web_sys::window().and_then(|w| w.inner_height().ok()).and_then(|v| v.as_f64()).unwrap_or(720.0);
+        let list = nodes.get_untracked();
+        if list.is_empty() {
+            return CameraState::default();
+        }
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for n in &list {
+            min_x = min_x.min(n.x);
+            min_y = min_y.min(n.y);
+            max_x = max_x.max(n.x + n.width);
+            max_y = max_y.max(n.y + effective_node_height(n));
+        }
+        let bw = (max_x - min_x).max(200.0);
+        let bh = (max_y - min_y).max(200.0);
+        let zoom = ((vw - 120.0) / bw).min((vh - 170.0) / bh).clamp(0.32, 1.0);
+        let pan_x = (vw - bw * zoom) * 0.5 - min_x * zoom;
+        let pan_y = (vh - bh * zoom) * 0.46 - min_y * zoom;
+        CameraState { pan_x, pan_y, zoom }
+    };
+
+    arrange_sideways();
+    {
+        let c = compute_fit_camera();
+        *target_camera.borrow_mut() = c;
+        camera.set(c);
+    }
+
+    Effect::new({
+        let target_cam = target_camera.clone();
+        move |prev: Option<usize>| {
+            let seq = fit_cv_req.get();
+            if prev.is_some() && seq > 0 {
+                arrange_sideways();
+                let c = compute_fit_camera();
+                *target_cam.borrow_mut() = c;
+                camera.set(c);
+            }
+            seq
+        }
+    });
 
     let extrude_from_port = move |from_node_id: String,
                                   from_port_idx: usize,
@@ -494,6 +547,9 @@ fn App() -> impl IntoView {
             );
         }
         arrange_sideways();
+        fit_cv_req.update(|s| *s += 1);
+        cv_clean_mode.set(false);
+        waffle_isolated.set(true);
         active_model_pop.set(Some("projects".to_string()));
         three_isolate_model("projects", 8.0, 0.35, 1.0);
     };
@@ -601,7 +657,11 @@ fn App() -> impl IntoView {
                     return;
                 }
 
-                if ev.alt_key() {
+                if ev.alt_key()
+                    || (story_stage.get_untracked() == StoryStage::Workspace
+                        && workspace_mode.get_untracked() == WorkspaceMode::MyCv
+                        && cv_clean_mode.get_untracked())
+                {
                     ev.prevent_default();
                     three_zoom_delta(ev.delta_y());
                     return;
@@ -739,15 +799,19 @@ fn App() -> impl IntoView {
                     let d = ((t1.client_x() - t0.client_x()) as f64).hypot((t1.client_y() - t0.client_y()) as f64).max(10.0);
                     let prev_d = *pd_move.borrow();
                     if let Some(pd) = prev_d {
-                        let factor = (d / pd).clamp(0.85, 1.18);
-                        let mx = (t0.client_x() + t1.client_x()) as f64 * 0.5;
-                        let my = (t0.client_y() + t1.client_y()) as f64 * 0.5;
-                        let mut tc = tcam_pinch.borrow_mut();
-                        let old_z = tc.zoom;
-                        let new_z = (old_z * factor).clamp(0.20, 3.00);
-                        tc.pan_x = mx - (mx - tc.pan_x) * (new_z / old_z);
-                        tc.pan_y = my - (my - tc.pan_y) * (new_z / old_z);
-                        tc.zoom = new_z;
+                        if workspace_mode.get_untracked() == WorkspaceMode::MyCv && cv_clean_mode.get_untracked() {
+                            three_zoom_delta((pd - d) * 3.0);
+                        } else {
+                            let factor = (d / pd).clamp(0.85, 1.18);
+                            let mx = (t0.client_x() + t1.client_x()) as f64 * 0.5;
+                            let my = (t0.client_y() + t1.client_y()) as f64 * 0.5;
+                            let mut tc = tcam_pinch.borrow_mut();
+                            let old_z = tc.zoom;
+                            let new_z = (old_z * factor).clamp(0.20, 3.00);
+                            tc.pan_x = mx - (mx - tc.pan_x) * (new_z / old_z);
+                            tc.pan_y = my - (my - tc.pan_y) * (new_z / old_z);
+                            tc.zoom = new_z;
+                        }
                     }
                     *pd_move.borrow_mut() = Some(d);
                 }
@@ -860,7 +924,7 @@ fn App() -> impl IntoView {
                         if let Ok(ctx) = raw_ctx.dyn_into::<web_sys::CanvasRenderingContext2d>() {
                             let st = story_stage.get_untracked();
                             let wm = workspace_mode.get_untracked();
-                            if st == StoryStage::Workspace && wm == WorkspaceMode::MyCv {
+                            if st == StoryStage::Workspace && wm == WorkspaceMode::MyCv && !cv_clean_mode.get_untracked() {
                                 let hov = hovered_node.get_untracked();
                                 let node_list = nodes.get_untracked();
                                 let edge_list = edges.get_untracked();
@@ -1018,7 +1082,11 @@ fn App() -> impl IntoView {
         let cur = camera.get_untracked();
         let (wx, wy) = screen_to_world(ev.client_x() as f64, ev.client_y() as f64, cur);
 
-        if ev.button() == 2 {
+        if ev.button() == 2
+            || (story_stage.get_untracked() == StoryStage::Workspace
+                && workspace_mode.get_untracked() == WorkspaceMode::MyCv
+                && cv_clean_mode.get_untracked())
+        {
             drag_mode.set(DragMode::OrbitBg {
                 last_x: ev.client_x() as f64,
                 last_y: ev.client_y() as f64,
@@ -1043,6 +1111,7 @@ fn App() -> impl IntoView {
         if let Some(hit_edge_id) =
             hit_test_edge(wx, wy, &nodes.get_untracked(), &edges.get_untracked(), cur)
         {
+            waffle_isolated.set(false);
             edges.update(|list| list.retain(|e| e.id != hit_edge_id));
             return;
         }
@@ -1513,6 +1582,13 @@ fn App() -> impl IntoView {
                         } else {
                             WorkspaceMode::MyCv
                         });
+                        if !go_gh {
+                            cv_clean_mode.set(false);
+                            fit_cv_req.update(|s| *s += 1);
+                            if three_inited.get_untracked() && waffle_isolated.get_untracked() {
+                                three_isolate_model("projects", param_count.get_untracked(), param_twist.get_untracked(), param_height.get_untracked());
+                            }
+                        }
                         story_stage.set(StoryStage::Workspace);
                     })
                 />
@@ -2044,7 +2120,13 @@ fn App() -> impl IntoView {
                     </button>
                     <button
                         class=move || if workspace_mode.get() == WorkspaceMode::MyCv { "ws-switch-btn is-active" } else { "ws-switch-btn" }
-                        on:click=move |_| workspace_mode.set(WorkspaceMode::MyCv)
+                        on:click=move |_| {
+                            workspace_mode.set(WorkspaceMode::MyCv);
+                            fit_cv_req.update(|s| *s += 1);
+                            if three_inited.get_untracked() && waffle_isolated.get_untracked() {
+                                three_isolate_model("projects", param_count.get_untracked(), param_twist.get_untracked(), param_height.get_untracked());
+                            }
+                        }
                     >
                         "MY CV"
                     </button>
@@ -2055,7 +2137,7 @@ fn App() -> impl IntoView {
                 class="world-layer"
                 style=move || {
                     let c = camera.get();
-                    let vis = if story_stage.get() == StoryStage::Workspace && workspace_mode.get() == WorkspaceMode::MyCv {
+                    let vis = if story_stage.get() == StoryStage::Workspace && workspace_mode.get() == WorkspaceMode::MyCv && !cv_clean_mode.get() {
                         "block"
                     } else {
                         "none"
@@ -2971,6 +3053,7 @@ fn App() -> impl IntoView {
                                             }
                                         }
                                     });
+                                    waffle_isolated.set(k2 == "projects");
                                     three_isolate_model(&k2, iso_params.0, iso_params.1, iso_params.2);
                                     if active_model_pop.get_untracked().as_deref() == Some(k2.as_str()) {
                                         active_model_pop.set(None);
@@ -3186,8 +3269,22 @@ fn App() -> impl IntoView {
                         "+ Result"
                     </button>
                     <button class="hud-btn" on:click=move |_| spawn_all_categories()>"Spawn All"</button>
-                    <button class="hud-btn" on:click=move |_| arrange_sideways()>"Auto-Arrange"</button>
-                    <button class="hud-btn" on:click=move |_| edges.set(Vec::new())>"Clear Wires"</button>
+                    <button class="hud-btn" on:click=move |_| { cv_clean_mode.set(false); fit_cv_req.update(|s| *s += 1); }>"Auto-Arrange"</button>
+                    <button
+                        class=move || if cv_clean_mode.get() { "hud-btn is-active" } else { "hud-btn" }
+                        on:click=move |_| {
+                            let next = !cv_clean_mode.get_untracked();
+                            cv_clean_mode.set(next);
+                            if next {
+                                selected_node.set(None);
+                                hovered_node.set(None);
+                                wire_preview.set(None);
+                                is_tour_running.set(false);
+                            }
+                        }
+                    >
+                        {move || if cv_clean_mode.get() { "Show Nodes" } else { "Clean Everything" }}
+                    </button>
                 </div>
 
                 <div class="hud-divider"></div>
@@ -3197,6 +3294,7 @@ fn App() -> impl IntoView {
                     on:click=move |_| {
                         let next = !is_tour_running.get_untracked();
                         if next {
+                            cv_clean_mode.set(false);
                             spawn_all_categories();
                         }
                         is_tour_running.set(next);
