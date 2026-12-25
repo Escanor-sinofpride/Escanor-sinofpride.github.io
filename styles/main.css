@@ -2849,34 +2849,37 @@ body {
   pointer-events: none;
 }
 
-.cv-guide-step2 {
+.cv-guide-bubble {
   position: fixed;
   left: 0;
   top: 0;
   z-index: 10000;
-  width: 244px;
-  padding: 8px 12px;
-  border-radius: 10px;
+  width: max-content;
+  max-width: 248px;
+  padding: 8px 13px;
+  border-radius: 12px;
   border: 1.5px solid #ffffff;
   background: var(--bg-void);
   color: #ffffff;
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.38;
   text-align: center;
+  white-space: normal;
   box-shadow: var(--shadow-node);
   pointer-events: none;
   opacity: 0;
-  transform: translate3d(calc(var(--g2-x, 50vw) - 50%), calc(var(--g2-y, 90vh) - 100% - 4px), 0) scale(0.96);
-  transition: opacity 0.24s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translate3d(calc(var(--bx, 50vw) - 50%), calc(var(--by, 80vh) - 100% - 6px), 0);
+  transition: opacity 0.2s ease;
 }
 
-:root[data-theme="light"] .cv-guide-step2 {
+:root[data-theme="light"] .cv-guide-bubble {
   border-color: #000000;
   color: #000000;
 }
 
-.cv-guide-step2-arrow {
+.cv-guide-bubble-arrow {
   position: absolute;
   left: 50%;
   bottom: -6px;
@@ -2885,12 +2888,11 @@ body {
   background: var(--bg-void);
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
-  transform: translate3d(calc(-50% + var(--g2-adx, 0px)), 0, 0) rotate(45deg);
+  transform: translate3d(calc(-50% + var(--badx, 0px)), 0, 0) rotate(45deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cv-guide-step2 {
-    transform: translate3d(calc(var(--g2-x, 50vw) - 50%), calc(var(--g2-y, 90vh) - 100% - 12px), 0);
-    transition: opacity 0.16s ease;
+  .cv-guide-bubble {
+    transition: opacity 0.14s ease;
   }
 }

@@ -303,12 +303,12 @@ fn App() -> impl IntoView {
     // Start traversal automatically every time view transitions into MY CV
     Effect::new(move |prev: Option<(StoryStage, WorkspaceMode)>| {
         let cur = (story_stage.get(), workspace_mode.get());
-        if cur == (StoryStage::Workspace, WorkspaceMode::MyCv)
+        if cur.0 != StoryStage::Workspace {
+            cv_guide_seq.set(0);
+        } else if cur.1 == WorkspaceMode::MyCv
             && prev != Some((StoryStage::Workspace, WorkspaceMode::MyCv))
         {
             cv_guide_seq.update(|s| *s = s.wrapping_add(1).max(1));
-        } else if cur != (StoryStage::Workspace, WorkspaceMode::MyCv) {
-            cv_guide_seq.set(0);
         }
         cur
     });
@@ -2197,15 +2197,16 @@ fn App() -> impl IntoView {
             <Show when=move || story_stage.get() == StoryStage::Workspace>
                 <div class="workspace-mode-switch" on:pointerdown=move |ev| ev.stop_propagation()>
                     <button
+                        attr:data-action="gh-btn"
                         class=move || if workspace_mode.get() == WorkspaceMode::GhInterface { "ws-switch-btn is-active" } else { "ws-switch-btn" }
                         on:click=move |_| {
-                            dismiss_cv_guide();
                             workspace_mode.set(WorkspaceMode::GhInterface);
                         }
                     >
                         "GH INTERFACE"
                     </button>
                     <button
+                        attr:data-action="cv-btn"
                         class=move || if workspace_mode.get() == WorkspaceMode::MyCv { "ws-switch-btn is-active" } else { "ws-switch-btn" }
                         on:click=move |_| {
                             workspace_mode.set(WorkspaceMode::MyCv);
@@ -3243,15 +3244,16 @@ fn App() -> impl IntoView {
                     }
                 })}
 
-                // MY CV Choreographed Traverse Onboarding Sequence (Phase 0..4)
+            </Show>
+
+            // Choreographed Onboarding Guide (MY CV Phases A-C + GH INTERFACE Phases D-E)
+            <Show when=move || story_stage.get() == StoryStage::Workspace>
                 <cv_guide::CvOnboardingGuide
                     visible=Signal::derive(move || {
-                        story_stage.get() == StoryStage::Workspace
-                            && workspace_mode.get() == WorkspaceMode::MyCv
-                            && !cv_clean_mode.get()
-                            && cv_guide_seq.get() > 0
+                        story_stage.get() == StoryStage::Workspace && cv_guide_seq.get() > 0
                     })
                     run_seq=cv_guide_seq
+                    is_gh=Signal::derive(move || workspace_mode.get() == WorkspaceMode::GhInterface)
                     has_popover=Signal::derive(move || active_model_pop.get().is_some())
                     reduced_motion=reduced_motion
                 />
@@ -3344,7 +3346,7 @@ fn App() -> impl IntoView {
                 on:pointerdown=move |ev| ev.stop_propagation()
             >
                 <div class="hud-group">
-                    <button class="hud-btn" on:click=reset_view>"Reset"</button>
+                    <button attr:data-action="cv-reset" class="hud-btn" on:click=reset_view>"Reset"</button>
                     <button class="hud-btn" on:click={
                         let az = adjust_zoom.clone();
                         move |_| az(0.88)
@@ -3379,7 +3381,6 @@ fn App() -> impl IntoView {
                         attr:data-action="clean-toggle"
                         class=move || if cv_clean_mode.get() { "hud-btn is-active" } else { "hud-btn" }
                         on:click=move |_| {
-                            dismiss_cv_guide();
                             let next = !cv_clean_mode.get_untracked();
                             cv_clean_mode.set(next);
                             if next {
