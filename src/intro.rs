@@ -1079,7 +1079,7 @@ pub fn IntroExperience(
 
                         <g node_ref=bubble_group_ref class="dave-speech-bubble" opacity="0">
                             <path
-                                d="M -64 0 C -64 -22 78 -22 78 12 C 78 40 42 42 18 40 L 6 56 L -2 40 C -64 42 -64 22 -64 0 Z"
+                                d="M -78 0 C -78 -24 92 -24 92 12 C 92 42 48 42 18 40 L 6 56 L -2 40 C -78 42 -78 24 -78 0 Z"
                                 fill="var(--bg-void)"
                             />
                             <text
@@ -1090,7 +1090,7 @@ pub fn IntroExperience(
                                 stroke="none"
                                 style="font-family: var(--font-sans); font-size: 15px; font-weight: 600;"
                             >
-                                "Hi, I'm Dave."
+                                "Hi, I'm Debansu."
                             </text>
                         </g>
                     </g>
