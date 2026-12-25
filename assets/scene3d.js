@@ -19,6 +19,10 @@
     orbit: { theta: 0.68, phi: 0.92, radius: 13.5, targetX: 0, targetY: 1.0, targetZ: 0 },
     camTween: null,
     morphStart: 0,
+    handles: [],
+    activeHandle: null,
+    dragPlane: null,
+    raycaster: null,
   };
 
   function easeOutCubic(t) {
@@ -430,8 +434,74 @@
 
     orbitDelta(dx, dy) {
       state.orbit.theta -= dx * 0.007;
-      state.orbit.phi = Math.max(0.25, Math.min(1.48, state.orbit.phi - dy * 0.007));
+      state.orbit.phi = Math.max(0.20, Math.min(1.50, state.orbit.phi - dy * 0.007));
       updateCamera();
+    },
+
+    zoomDelta(delta) {
+      if (!state.initialized) return;
+      const factor = delta > 0 ? 1.12 : 0.89;
+      state.orbit.radius = Math.max(2.5, Math.min(60.0, state.orbit.radius * factor));
+      updateCamera();
+    },
+
+    pointerDown3d(cx, cy, shiftKey) {
+      if (!state.initialized || !state.camera || state.handles.length === 0) return false;
+      if (!state.raycaster) state.raycaster = new THREE.Raycaster();
+      const ndc = new THREE.Vector2((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1);
+      state.raycaster.setFromCamera(ndc, state.camera);
+      const hits = state.raycaster.intersectObjects(state.handles, false);
+      if (hits.length === 0) return false;
+      const hitObj = hits[0].object;
+      state.activeHandle = hitObj;
+      if (!state.dragPlane) state.dragPlane = new THREE.Plane();
+      if (shiftKey) {
+        const dir = new THREE.Vector3();
+        state.camera.getWorldDirection(dir);
+        dir.y = 0;
+        if (dir.lengthSq() < 0.001) dir.set(0, 0, 1);
+        dir.normalize();
+        state.dragPlane.setFromNormalAndCoplanarPoint(dir, hitObj.position);
+      } else {
+        state.dragPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), hitObj.position);
+      }
+      return true;
+    },
+
+    pointerMove3d(cx, cy, shiftKey) {
+      if (!state.activeHandle || !state.camera || !state.raycaster || !state.dragPlane) return false;
+      const ndc = new THREE.Vector2((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1);
+      state.raycaster.setFromCamera(ndc, state.camera);
+      const pt = new THREE.Vector3();
+      if (!state.raycaster.ray.intersectPlane(state.dragPlane, pt)) return true;
+      const h = state.activeHandle;
+      if (shiftKey) {
+        h.position.y = Math.max(0.05, Math.min(6.0, pt.y));
+      } else {
+        h.position.x = Math.max(-6.5, Math.min(6.5, pt.x));
+        h.position.z = Math.max(-6.5, Math.min(6.5, pt.z));
+      }
+      if (h.userData.visual) {
+        h.userData.visual.position.copy(h.position);
+      }
+      if (h.userData.kind === "bouncy" && state.bouncySim) {
+        const idx = h.userData.vIdx;
+        state.bouncySim.pos[idx] = h.position.x;
+        state.bouncySim.pos[idx + 1] = h.position.y;
+        state.bouncySim.pos[idx + 2] = h.position.z;
+        state.bouncySim.vel[idx] = 0;
+        state.bouncySim.vel[idx + 1] = 0;
+        state.bouncySim.vel[idx + 2] = 0;
+      } else if (h.userData.kind === "attractor" && typeof window.__ghSyncPoint === "function") {
+        window.__ghSyncPoint(h.position.x);
+      }
+      return true;
+    },
+
+    pointerUp3d() {
+      const wasActive = !!state.activeHandle;
+      state.activeHandle = null;
+      return wasActive;
     },
 
     setPaused(paused) {
@@ -532,8 +602,8 @@
           toTX = center.x;
           toTY = center.y;
           toTZ = center.z;
-          const maxDim = Math.max(size.x, size.y, size.z, 2.5);
-          toRadius = Math.max(5.5, Math.min(26, maxDim * 1.9));
+          const maxDim = Math.max(size.x, size.y, size.z, 2.2);
+          toRadius = Math.max(3.5, Math.min(55.0, maxDim * 1.75));
         } else if (entry) {
           toTX = entry.targetX;
         }
@@ -578,6 +648,8 @@
       }
       clearGroup(state.ghGroup);
       state.bouncySim = null;
+      state.handles = [];
+      state.activeHandle = null;
 
       const isLight = state.isLight;
       const ptColor = isLight ? 0xd97706 : 0xfbbf24;
@@ -852,17 +924,34 @@
           ptsGeo,
           lineGeo,
         };
+
+        // Draggable orange 3D control handles on 4 corners + center vertex
+        const handleCoords = [[0, 0], [0, N - 1], [N - 1, 0], [N - 1, N - 1], [3, 3]];
+        const hVisGeo = new THREE.SphereGeometry(0.18, 12, 12);
+        const hHitGeo = new THREE.SphereGeometry(0.55, 8, 8);
+        const hVisMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+        const hHitMat = new THREE.MeshBasicMaterial({ visible: false });
+        for (const [hr, hc] of handleCoords) {
+          const vIdx = (hr * N + hc) * 3;
+          const vis = new THREE.Mesh(hVisGeo, hVisMat);
+          vis.position.set(pos[vIdx], pos[vIdx + 1], pos[vIdx + 2]);
+          const hit = new THREE.Mesh(hHitGeo, hHitMat);
+          hit.position.copy(vis.position);
+          hit.userData = { kind: "bouncy", vIdx, visual: vis };
+          state.ghGroup.add(vis, hit);
+          state.handles.push(hit);
+        }
       }
 
       if (data.anemone) {
         const iters = Math.min(8, Math.max(2, data.anemone.iters || 6));
-        const scl = data.anemone.scale || 0.76;
+        const scl = Math.min(0.88, Math.max(0.45, data.anemone.scale || 0.76));
         const tws = data.anemone.twist ?? 0.55;
         const linePts = [];
         const tipPts = [];
         const branch = (x, y, z, dx, dy, dz, len, depth) => {
           const nx = x + dx * len;
-          const ny = y + dy * len;
+          const ny = Math.min(5.5, y + dy * len);
           const nz = z + dz * len;
           linePts.push(x, y, z, nx, ny, nz);
           tipPts.push(nx, ny, nz);
@@ -879,7 +968,7 @@
           const l2 = Math.hypot(d2x, dy + 0.75, d2z);
           branch(nx, ny, nz, d2x / l2, (dy + 0.75) / l2, d2z / l2, nLen, depth - 1);
         };
-        branch(0, 0, 0, 0, 1, 0, 1.35, Math.min(6, iters));
+        branch(0, 0, 0, 0, 1, 0, 1.25, Math.min(6, iters));
         const bGeo = new THREE.BufferGeometry();
         bGeo.setAttribute("position", new THREE.Float32BufferAttribute(linePts, 3));
         state.ghGroup.add(new THREE.LineSegments(bGeo, new THREE.LineBasicMaterial({ color: waffleColor })));
@@ -888,10 +977,23 @@
         state.ghGroup.add(new THREE.Points(tGeo, new THREE.PointsMaterial({ color: ptColor, size: 0.15 })));
       }
 
+      if (data.attractor && Array.isArray(data.attractor)) {
+        const [ax, ay, az] = data.attractor;
+        const vis = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+        vis.position.set(ax, ay, az);
+        const hit = new THREE.Mesh(new THREE.SphereGeometry(0.6, 8, 8), new THREE.MeshBasicMaterial({ visible: false }));
+        hit.position.copy(vis.position);
+        hit.userData = { kind: "attractor", visual: vis };
+        state.ghGroup.add(vis, hit);
+        state.handles.push(hit);
+      }
+
       if (state.driftPoints) {
         state.driftPoints.visible =
           (!data.points || data.points.length === 0) &&
           (!data.boxes || data.boxes.length === 0) &&
+          (!data.circles || data.circles.length === 0) &&
+          (!data.lofts || data.lofts.length === 0) &&
           (!data.waffle || data.waffle === 0) &&
           !data.voronoi &&
           !data.jaali &&

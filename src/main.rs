@@ -29,8 +29,9 @@ use crate::gh_sandbox::{
     template_graph, GhEdge, GhKind, GhNode, GhStatus, GhTab, GH_TEMPLATES,
 };
 use crate::three_bridge::{
-    three_focus_model, three_init, three_isolate_model, three_orbit_delta, three_set_model_config,
-    three_set_paused, three_set_theme, three_update_gh_sandbox, three_update_state,
+    three_focus_model, three_init, three_isolate_model, three_orbit_delta, three_pointer_down_3d,
+    three_pointer_move_3d, three_pointer_up_3d, three_set_model_config, three_set_paused,
+    three_set_theme, three_update_gh_sandbox, three_update_state, three_zoom_delta,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -247,6 +248,24 @@ fn App() -> impl IntoView {
     let gh_wire_drag = RwSignal::new(Option::<(String, usize, bool, f64, f64, f64, f64, bool)>::None);
     let gh_hover_notch = RwSignal::new(Option::<(String, usize, bool)>::None);
     let gh_drag = RwSignal::new(Option::<(String, f64, f64, f64, f64)>::None);
+    let dragging_3d_handle = RwSignal::new(false);
+
+    // Sync 3D draggable attractor handle back into connected Point node
+    {
+        let cb = Closure::wrap(Box::new(move |x: f64| {
+            gh_nodes.update(|list| {
+                for n in list.iter_mut() {
+                    if n.kind == GhKind::Point {
+                        n.value = (x * 100.0).round() / 100.0;
+                    }
+                }
+            });
+        }) as Box<dyn FnMut(f64)>);
+        if let Some(win) = web_sys::window() {
+            let _ = js_sys::Reflect::set(&win, &"__ghSyncPoint".into(), cb.as_ref());
+        }
+        cb.forget();
+    }
     let gh_uid = RwSignal::new(100_usize);
     let gh_selected = RwSignal::new(Vec::<String>::new());
     let gh_clipboard = RwSignal::new(Vec::<GhNode>::new());
@@ -536,7 +555,11 @@ fn App() -> impl IntoView {
                     selected_node.set(None);
                     is_tour_running.set(false);
                     wire_preview.set(None);
-                    drag_mode.set(DragMode::None);
+                    if dragging_3d_handle.get_untracked() {
+            dragging_3d_handle.set(false);
+            three_pointer_up_3d();
+        }
+        drag_mode.set(DragMode::None);
                 } else if key == "ArrowRight" || key == "ArrowLeft" {
                     if let Some(cur) = lightbox.get_untracked() {
                         if let Some(idx) = cur.sheet_index {
@@ -575,6 +598,12 @@ fn App() -> impl IntoView {
                     ev.prevent_default();
                     let factor = if ev.delta_y() < 0.0 { 1.12 } else { 0.88 };
                     lb_zoom.update(|z| *z = (*z * factor).clamp(0.6, 4.5));
+                    return;
+                }
+
+                if ev.alt_key() {
+                    ev.prevent_default();
+                    three_zoom_delta(ev.delta_y());
                     return;
                 }
 
@@ -1000,6 +1029,17 @@ fn App() -> impl IntoView {
             return;
         }
 
+        if story_stage.get_untracked() == StoryStage::Workspace
+            && workspace_mode.get_untracked() == WorkspaceMode::GhInterface
+            && three_pointer_down_3d(ev.client_x() as f64, ev.client_y() as f64, ev.shift_key())
+        {
+            if let Some(vp_el) = vp_ref.get_untracked() {
+                let _ = vp_el.set_pointer_capture(ev.pointer_id());
+            }
+            dragging_3d_handle.set(true);
+            return;
+        }
+
         if let Some(hit_edge_id) =
             hit_test_edge(wx, wy, &nodes.get_untracked(), &edges.get_untracked(), cur)
         {
@@ -1177,6 +1217,10 @@ fn App() -> impl IntoView {
             }
             _ => {}
         }
+        if dragging_3d_handle.get_untracked() {
+            dragging_3d_handle.set(false);
+            three_pointer_up_3d();
+        }
         drag_mode.set(DragMode::None);
         is_panning.set(false);
 
@@ -1306,6 +1350,10 @@ fn App() -> impl IntoView {
             }
             class:is-wiring=move || gh_wire_drag.get().is_some()
             on:pointermove=move |ev: web_sys::PointerEvent| {
+                if dragging_3d_handle.get_untracked() {
+                    three_pointer_move_3d(ev.client_x() as f64, ev.client_y() as f64, ev.shift_key());
+                    return;
+                }
                 if let Some((gid, sx, sy, ox, oy)) = gh_drag.get_untracked() {
                     let z = camera.get_untracked().zoom.max(0.1);
                     let dx = (ev.client_x() as f64 - sx) / z;
@@ -1434,7 +1482,11 @@ fn App() -> impl IntoView {
             }
             on:contextmenu=move |ev: web_sys::MouseEvent| ev.prevent_default()
             on:pointercancel=move |_| {
-                drag_mode.set(DragMode::None);
+                if dragging_3d_handle.get_untracked() {
+            dragging_3d_handle.set(false);
+            three_pointer_up_3d();
+        }
+        drag_mode.set(DragMode::None);
                 wire_preview.set(None);
                 is_panning.set(false);
             }
@@ -1849,8 +1901,11 @@ fn App() -> impl IntoView {
                                     gh_wire_drag.set(None);
                                     three_update_gh_sandbox("{\"points\":[],\"boxes\":[],\"waffles\":[]}");
                                     let (tns, tes) = template_graph(tid);
+                                    let (json, _) = evaluate_gh_sandbox(&tns, &tes);
                                     gh_nodes.set(tns);
                                     gh_edges.set(tes);
+                                    three_update_gh_sandbox(&json);
+                                    three_focus_model("gh");
                                 }
                             >
                                 <span>{tpl.icon}</span>
@@ -2678,11 +2733,19 @@ fn App() -> impl IntoView {
                                                     let _ = el.release_pointer_capture(ev.pointer_id());
                                                 }
                                             }
-                                            drag_mode.set(DragMode::None);
+                                            if dragging_3d_handle.get_untracked() {
+            dragging_3d_handle.set(false);
+            three_pointer_up_3d();
+        }
+        drag_mode.set(DragMode::None);
                                         }
                                     }
                                     on:pointercancel=move |_| {
-                                        drag_mode.set(DragMode::None);
+                                        if dragging_3d_handle.get_untracked() {
+            dragging_3d_handle.set(false);
+            three_pointer_up_3d();
+        }
+        drag_mode.set(DragMode::None);
                                     }
                                 ></div>
                             </article>
@@ -3000,6 +3063,7 @@ fn App() -> impl IntoView {
                         on:click=move |_| {
                             let (json, _) = evaluate_gh_sandbox(&gh_nodes.get_untracked(), &gh_edges.get_untracked());
                             three_update_gh_sandbox(&json);
+                            three_focus_model("gh");
                             let gnodes = gh_nodes.get_untracked();
                             if !gnodes.is_empty() {
                                 let min_x = gnodes.iter().map(|n| n.x).fold(f64::INFINITY, f64::min);

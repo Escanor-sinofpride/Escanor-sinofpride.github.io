@@ -11,6 +11,18 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["window", "__rhinoViewport"], js_name = orbitDelta)]
     pub fn three_orbit_delta(dx: f64, dy: f64);
 
+    #[wasm_bindgen(js_namespace = ["window", "__rhinoViewport"], js_name = zoomDelta)]
+    pub fn three_zoom_delta(delta: f64);
+
+    #[wasm_bindgen(js_namespace = ["window", "__rhinoViewport"], js_name = pointerDown3d)]
+    pub fn three_pointer_down_3d(cx: f64, cy: f64, shift_key: bool) -> bool;
+
+    #[wasm_bindgen(js_namespace = ["window", "__rhinoViewport"], js_name = pointerMove3d)]
+    pub fn three_pointer_move_3d(cx: f64, cy: f64, shift_key: bool) -> bool;
+
+    #[wasm_bindgen(js_namespace = ["window", "__rhinoViewport"], js_name = pointerUp3d)]
+    pub fn three_pointer_up_3d() -> bool;
+
     #[wasm_bindgen(js_namespace = ["window", "__rhinoViewport"], js_name = setTheme)]
     pub fn three_set_theme(is_light: bool);
 

@@ -134,9 +134,10 @@ body {
 }
 
 .brand-name {
-  font-size: 13px;
+  font-size: clamp(14px, 1.5vw, 20px);
   font-weight: 600;
   color: #ffffff;
+  letter-spacing: -0.01em;
 }
 
 :root[data-theme="light"] .brand-name {
@@ -2654,7 +2655,7 @@ body {
     padding: 0;
   }
   .brand-name {
-    font-size: 11.5px;
+    font-size: clamp(13px, 3.8vw, 16px);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

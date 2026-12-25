@@ -61,6 +61,10 @@
       pending.state = [kindsJson, count, twist, height];
     },
     orbitDelta() {},
+    zoomDelta() {},
+    pointerDown3d() { return false; },
+    pointerMove3d() { return false; },
+    pointerUp3d() { return false; },
     setTheme(isLight) {
       pending.theme = isLight;
     },

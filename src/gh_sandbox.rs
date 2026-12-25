@@ -503,6 +503,12 @@ pub fn evaluate_gh_sandbox(nodes: &[GhNode], edges: &[GhEdge]) -> (String, Strin
     let mut anemone_cfg: Option<(usize, f64, f64)> = None;
 
     // 1. PointGrid & Point nodes
+    let attr_pt_val = nodes
+        .iter()
+        .find(|n| n.kind == GhKind::Point)
+        .map(|n| n.value)
+        .unwrap_or(0.8);
+    let has_attr_node = nodes.iter().any(|n| n.kind == GhKind::PointAttractor || n.kind == GhKind::Point);
     let mut grid_pts: Vec<[f64; 3]> = Vec::new();
     for n in nodes {
         if !n.preview {
@@ -536,9 +542,19 @@ pub fn evaluate_gh_sandbox(nodes: &[GhNode], edges: &[GhEdge]) -> (String, Strin
         } else if n.kind == GhKind::Circle {
             let has_attr = has_upstream(&n.id, GhKind::PointAttractor, nodes, edges).is_some();
             if has_attr && !grid_pts.is_empty() {
+                let ax = attr_pt_val;
+                let az = attr_pt_val * 0.5;
+                let strength = nodes
+                    .iter()
+                    .find(|a| a.kind == GhKind::PointAttractor)
+                    .and_then(|a| {
+                        upstream_value(&a.id, Some(2), GhKind::NumberSlider, nodes, edges)
+                            .or_else(|| has_upstream(&a.id, GhKind::NumberSlider, nodes, edges))
+                    })
+                    .unwrap_or(2.0);
                 for p in &grid_pts {
-                    let d = (p[0].powi(2) + p[2].powi(2)).sqrt();
-                    let r = (0.14 + 0.32 / (1.0 + d * 0.7)).clamp(0.12, 0.48);
+                    let d = ((p[0] - ax).powi(2) + (p[2] - az).powi(2)).sqrt();
+                    let r = (0.12 + (0.18 * strength) / (1.0 + d * 0.75)).clamp(0.12, 0.48);
                     circles.push(format!("{{\"x\":{:.3},\"y\":0.12,\"z\":{:.3},\"r\":{:.3}}}", p[0], p[2], r));
                 }
             } else {
@@ -679,8 +695,13 @@ pub fn evaluate_gh_sandbox(nodes: &[GhNode], edges: &[GhEdge]) -> (String, Strin
     let ane_json = anemone_cfg
         .map(|(i, s, t)| format!("{{\"iters\":{i},\"scale\":{s:.3},\"twist\":{t:.3}}}"))
         .unwrap_or_else(|| "null".to_string());
+    let attr_json = if has_attr_node {
+        format!("[{:.3},0.18,{:.3}]", attr_pt_val, attr_pt_val * 0.5)
+    } else {
+        "null".to_string()
+    };
     let json = format!(
-        "{{\"points\":[{}],\"lines\":[{}],\"circles\":[{}],\"lofts\":[{}],\"boxes\":[{}],\"waffle\":{},\"voronoi\":{},\"jaali\":{},\"bouncy\":{},\"anemone\":{}}}",
+        "{{\"points\":[{}],\"lines\":[{}],\"circles\":[{}],\"lofts\":[{}],\"boxes\":[{}],\"waffle\":{},\"voronoi\":{},\"jaali\":{},\"bouncy\":{},\"anemone\":{},\"attractor\":{}}}",
         pts_json.join(","),
         lines_json.join(","),
         circles.join(","),
@@ -690,7 +711,8 @@ pub fn evaluate_gh_sandbox(nodes: &[GhNode], edges: &[GhEdge]) -> (String, Strin
         vor_json,
         jaali_json,
         bnc_json,
-        ane_json
+        ane_json,
+        attr_json
     );
     let summary = format!(
         "Pts: {} | Boxes: {} | Circles: {} | Waffle: {}",
