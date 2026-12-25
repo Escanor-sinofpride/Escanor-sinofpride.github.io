@@ -2746,6 +2746,37 @@ body {
   cursor: pointer;
 }
 
+.dave-cloud-hint {
+  position: fixed;
+  left: max(18px, calc(12vw - 24px));
+  bottom: max(116px, env(safe-area-inset-bottom, 116px));
+  z-index: 215;
+  pointer-events: none;
+  color: #ffffff;
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale(0.92);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.20s ease;
+}
+
+:root[data-theme="light"] .dave-cloud-hint {
+  color: #000000;
+}
+
+.dave-cloud-hint.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dave-cloud-hint {
+    transform: none;
+    transition: opacity 0.16s ease;
+  }
+  .dave-cloud-hint.is-visible {
+    transform: none;
+  }
+}
+
 @media (max-width: 599px) {
   .brand-pill {
     max-width: calc(100vw - 104px);

@@ -221,6 +221,39 @@ pub fn IntroFiveCards(
     let email_body = RwSignal::new("Hi Debansu, I saw your computational design portfolio and would like to connect.".to_string());
     let email_copied = RwSignal::new(false);
 
+    let cloud_visible = RwSignal::new(false);
+    let cloud_gen = RwSignal::new(0_usize);
+    let is_touch_device = web_sys::window()
+        .and_then(|w| w.match_media("(pointer: coarse)").ok().flatten())
+        .map(|m| m.matches())
+        .unwrap_or(false);
+
+    Effect::new(move |_| {
+        let act = active_card.get();
+        let in_deck = is_deck_view.get();
+        let entering = entering_world.get();
+        let to_box = cards_to_box.get();
+        if act.is_some() && !in_deck && !entering && !to_box {
+            cloud_visible.set(true);
+            let next_gen = cloud_gen.get_untracked() + 1;
+            cloud_gen.set(next_gen);
+            if let Some(win) = web_sys::window() {
+                let cb = wasm_bindgen::closure::Closure::once(Box::new(move || {
+                    if cloud_gen.get_untracked() == next_gen {
+                        cloud_visible.set(false);
+                    }
+                }) as Box<dyn FnOnce()>);
+                let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                    cb.as_ref().unchecked_ref(),
+                    3500,
+                );
+                cb.forget();
+            }
+        } else {
+            cloud_visible.set(false);
+        }
+    });
+
     view! {
         <div
             class="story-stage story-stage--deck"
@@ -636,6 +669,36 @@ pub fn IntroFiveCards(
                         </div>
                     </div>
                 </div>
+            </div>
+
+            // Dave's monochrome cloud hint callout when a card is opened
+            <div
+                class="dave-cloud-hint"
+                class:is-visible=move || cloud_visible.get()
+                aria-hidden="true"
+            >
+                <svg viewBox="0 0 210 108" width="196" height="100" fill="none">
+                    <path
+                        d="M 46 66 C 24 66 16 48 26 34 C 24 18 46 10 64 20 C 78 6 114 6 128 20 C 148 12 174 22 174 40 C 188 48 182 68 162 68 L 52 68 Z"
+                        fill="var(--bg-void)"
+                        stroke="currentColor"
+                        stroke-width="2.2"
+                        stroke-linejoin="round"
+                    />
+                    <circle cx="52" cy="82" r="5.5" fill="var(--bg-void)" stroke="currentColor" stroke-width="2.0" />
+                    <circle cx="38" cy="94" r="3.5" fill="var(--bg-void)" stroke="currentColor" stroke-width="1.8" />
+                    <text
+                        x="100"
+                        y="44"
+                        text-anchor="middle"
+                        fill="currentColor"
+                        font-family="'JetBrains Mono', monospace"
+                        font-size="11.5"
+                        font-weight="600"
+                    >
+                        {if is_touch_device { "Double-tap to enter" } else { "Double-click to enter" }}
+                    </text>
+                </svg>
             </div>
         </div>
     }
