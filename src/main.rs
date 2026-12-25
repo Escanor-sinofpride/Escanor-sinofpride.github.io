@@ -2948,8 +2948,8 @@ fn App() -> impl IntoView {
                 })
             }}
 
-            // Bottom-Left Per-Model 3D Controls Dock (visible in Workspace)
-            <Show when=move || story_stage.get() == StoryStage::Workspace>
+            // Bottom-Left Per-Model 3D Controls Dock (visible only on MY CV workspace)
+            <Show when=move || story_stage.get() == StoryStage::Workspace && workspace_mode.get() == WorkspaceMode::MyCv>
                 <div class="model-dock" on:pointerdown=move |ev| ev.stop_propagation()>
                     {move || model_cfgs.get().into_iter().map(|(key, label, color, vis, _, _, _)| {
                         let k1 = key.clone();
