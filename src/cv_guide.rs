@@ -9,7 +9,7 @@ use wasm_bindgen::JsCast;
 
 const SPEED_PX_PER_SEC: f64 = 160.0;
 const START_WAIT_MS: i32 = 30_000;
-const RETURN_WAIT_MS: i32 = 26_000;
+const BREAK_60S_MS: i32 = 60_000;
 
 thread_local! {
     static ACTIVE_RESIZE_CB: RefCell<Option<Closure<dyn FnMut()>>> = RefCell::new(None);
@@ -335,8 +335,8 @@ enum GuidePhase {
     // Phase B: Climb down -> floor run -> climb/walk/drop GH/CV -> walk left -> climb up model controls -> Msg
     BTraverseToModelControls,
     BModelControlsMsg,
-    // Phase C: 30s return walk -> resume from left-side buttons -> climb down -> walk back -> climb GH INTERFACE -> prompts
-    CWaitReturn,
+    // Phase C: 60s break -> resume from left-side buttons -> climb down -> walk back -> climb GH INTERFACE -> prompts
+    CWait60s,
     CReturnToGh,
     CPromptTryMore,
     CPromptClickHere,
@@ -377,7 +377,6 @@ struct GuideState {
     cur_y: f64,
     init_ball_pos: (f64, f64, f64),
     anchors_ready: bool,
-    retry_count: u8,
 }
 
 impl Default for GuideState {
@@ -396,7 +395,6 @@ impl Default for GuideState {
             cur_y: 748.0,
             init_ball_pos: (0.8, 0.18, 0.4),
             anchors_ready: false,
-            retry_count: 0,
         }
     }
 }
@@ -634,16 +632,12 @@ pub fn CvOnboardingGuide(
             let mut resized_this_tick = false;
             {
                 let mut st = st_c.borrow_mut();
-                if resize_dirty_c.swap(false, Ordering::Relaxed)
-                    || (!st.anchors_ready && st.retry_count < 12)
-                {
+                if resize_dirty_c.swap(false, Ordering::Relaxed) || !st.anchors_ready {
                     let (next_a, ready) = measure_anchors(pop_now, gh_now);
                     *anc_c.borrow_mut() = next_a;
                     if ready {
                         st.anchors_ready = true;
                         resized_this_tick = true;
-                    } else {
-                        st.retry_count = st.retry_count.saturating_add(1);
                     }
                 }
             }
@@ -688,8 +682,8 @@ pub fn CvOnboardingGuide(
                 }
             }
 
-            // Phase C trigger: 30s return timer elapsed -> climb down from left-side buttons back to GH INTERFACE
-            if !gh_now && st.phase == GuidePhase::CWaitReturn && idle_fired_c.swap(false, Ordering::Relaxed) {
+            // Phase C trigger: 60s break elapsed -> resume from left-side buttons and climb down back to GH INTERFACE
+            if !gh_now && st.phase == GuidePhase::CWait60s && idle_fired_c.swap(false, Ordering::Relaxed) {
                 cancel_timer(&idle_tid_c, &idle_fired_c);
                 let (fresh_a, _) = measure_anchors(pop_now, gh_now);
                 *anc_c.borrow_mut() = fresh_a.clone();
@@ -712,15 +706,12 @@ pub fn CvOnboardingGuide(
 
             match st.phase {
                 GuidePhase::AStartWait30s => {
-                    if !st.anchors_ready {
-                        char_op = 0.0;
-                    } else {
-                        if !st.positioned_cv {
-                            st.positioned_cv = true;
-                        }
-                        st.cur_x = cv_start_x(&a);
-                        st.cur_y = a.clean_btn.top;
+                    // Render immediately at 0s on CV side (never hide behind anchors_ready gate)
+                    if st.anchors_ready && !st.positioned_cv {
+                        st.positioned_cv = true;
                     }
+                    st.cur_x = cv_start_x(&a);
+                    st.cur_y = a.clean_btn.top;
                     pose = PoseMode::IdleCalm;
                     if start_fired_c.swap(false, Ordering::Relaxed) {
                         cancel_timer(&start_tid_c, &start_fired_c);
@@ -821,12 +812,12 @@ pub fn CvOnboardingGuide(
                     bubble_op = 1.0;
                     pose = PoseMode::PointAt(a.model_btn.cx(), a.model_btn.cy());
                     if st.phase_t >= 4.5 {
-                        st.phase = GuidePhase::CWaitReturn;
+                        st.phase = GuidePhase::CWait60s;
                         st.phase_t = 0.0;
-                        schedule_timer(RETURN_WAIT_MS, &idle_tid_c, &idle_fired_c, &alive_c);
+                        schedule_timer(BREAK_60S_MS, &idle_tid_c, &idle_fired_c, &alive_c);
                     }
                 }
-                GuidePhase::CWaitReturn => {
+                GuidePhase::CWait60s => {
                     st.cur_x = a.dock1.cx().clamp(28.0, (a.vw - 28.0).max(28.0));
                     st.cur_y = a.model_btn.top;
                     bubble_op = 0.0;
@@ -1093,7 +1084,6 @@ pub fn CvOnboardingGuide(
             *anc_c.borrow_mut() = next_a.clone();
             let mut st = st_c.borrow_mut();
             st.anchors_ready = ready;
-            st.retry_count = 0;
 
             let seq_changed = st.last_seq != seq;
             let switched_to_gh = gh_now && !st.last_is_gh;
