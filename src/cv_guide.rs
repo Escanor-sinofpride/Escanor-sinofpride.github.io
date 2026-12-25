@@ -8,13 +8,21 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 #[derive(Clone, Debug)]
+struct BarRect {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+#[derive(Clone, Debug)]
 struct TravAnchor {
-    start_x: f64,
-    start_y: f64,
-    target_x: f64,
+    dock1: BarRect,      // .model-dock (or .model-popover top if open)
+    center_bar: BarRect, // .workspace-mode-switch (GH INTERFACE | MY CV)
+    right_bar: BarRect,  // .bottom-hud containing [data-action="clean-toggle"]
+    clean_cx: f64,
+    clean_top: f64,
     floor_y: f64,
-    btn_cx: f64,
-    btn_top: f64,
     vw: f64,
     vh: f64,
 }
@@ -22,70 +30,123 @@ struct TravAnchor {
 impl Default for TravAnchor {
     fn default() -> Self {
         Self {
-            start_x: 96.0,
-            start_y: 720.0,
-            target_x: 980.0,
-            floor_y: 740.0,
-            btn_cx: 1020.0,
-            btn_top: 748.0,
+            dock1: BarRect { left: 16.0, top: 746.0, right: 224.0, bottom: 786.0 },
+            center_bar: BarRect { left: 530.0, top: 744.0, right: 750.0, bottom: 786.0 },
+            right_bar: BarRect { left: 820.0, top: 742.0, right: 1264.0, bottom: 786.0 },
+            clean_cx: 1110.0,
+            clean_top: 748.0,
+            floor_y: 788.0,
             vw: 1280.0,
             vh: 800.0,
         }
     }
 }
 
-/// Measures bottom-left .model-dock and bottom-right [data-action="clean-toggle"].
-/// Returns (anchors, true) when both elements have valid non-zero bounding rects;
-/// otherwise returns safe viewport-relative coordinates with false so the rAF loop can retry.
+/// Samples getBoundingClientRect() for all three bottom bars:
+/// 1) Dock 1: .model-dock (adjusting top if .model-popover is open)
+/// 2) Dock 2: .workspace-mode-switch (GH INTERFACE | MY CV)
+/// 3) Dock 3: [data-action="clean-toggle"].closest(".bottom-hud") and exact button rect
 fn measure_anchors(has_popover: bool) -> (TravAnchor, bool) {
     let mut a = TravAnchor::default();
     let Some(win) = web_sys::window() else {
         return (a, false);
     };
-    a.vw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
-    a.vh = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(800.0);
-    a.start_x = 96.0;
-    a.start_y = (a.vh - 70.0).max(160.0);
-    a.target_x = (a.vw - 190.0).max(a.start_x + 140.0);
-    a.floor_y = (a.vh - 64.0).max(160.0);
-    a.btn_cx = a.target_x + 38.0;
-    a.btn_top = a.floor_y + 4.0;
+    let vw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
+    let vh = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(800.0);
+    a.vw = vw;
+    a.vh = vh;
+    a.dock1 = BarRect { left: 16.0, top: (vh - 54.0).max(160.0), right: 220.0, bottom: (vh - 14.0).max(196.0) };
+    a.center_bar = BarRect {
+        left: (vw * 0.5 - 108.0).max(240.0),
+        top: (vh - 56.0).max(160.0),
+        right: (vw * 0.5 + 108.0).min(vw - 260.0).max(vw * 0.5 + 40.0),
+        bottom: (vh - 14.0).max(196.0),
+    };
+    a.right_bar = BarRect {
+        left: (vw - 440.0).max(a.center_bar.right + 28.0),
+        top: (vh - 56.0).max(160.0),
+        right: (vw - 16.0).max(320.0),
+        bottom: (vh - 14.0).max(196.0),
+    };
+    a.clean_cx = (a.right_bar.right - 135.0).max(a.right_bar.left + 80.0);
+    a.clean_top = a.right_bar.top;
+    a.floor_y = (vh - 8.0).max(200.0);
 
     let Some(doc) = win.document() else {
         return (a, false);
     };
 
-    let mut dock_ok = false;
-    if let Ok(Some(dock)) = doc.query_selector(".model-dock") {
-        let r = dock.get_bounding_client_rect();
+    let mut d1_ok = false;
+    if let Ok(Some(el)) = doc.query_selector(".model-dock") {
+        let r = el.get_bounding_client_rect();
         if r.width() > 0.0 && r.height() > 0.0 {
-            a.start_x = (r.left() + 68.0).clamp(64.0, (a.vw - 140.0).max(64.0));
-            a.start_y = (r.top() - 10.0).clamp(150.0, a.vh - 18.0);
-            dock_ok = true;
+            a.dock1 = BarRect {
+                left: r.left(),
+                top: r.top(),
+                right: r.right(),
+                bottom: r.bottom(),
+            };
+            d1_ok = true;
         }
     }
     if has_popover {
         if let Ok(Some(pop)) = doc.query_selector(".model-popover") {
             let r = pop.get_bounding_client_rect();
             if r.width() > 0.0 && r.height() > 0.0 {
-                a.start_y = (r.top() - 10.0).clamp(150.0, a.vh - 18.0);
+                a.dock1.top = r.top();
+                a.dock1.right = a.dock1.right.max(r.right());
             }
         }
     }
 
-    let mut btn_ok = false;
-    if let Ok(Some(btn)) = doc.query_selector("[data-action=\"clean-toggle\"]") {
-        let r = btn.get_bounding_client_rect();
+    let mut d2_ok = false;
+    if let Ok(Some(el)) = doc.query_selector(".workspace-mode-switch") {
+        let r = el.get_bounding_client_rect();
         if r.width() > 0.0 && r.height() > 0.0 {
-            a.btn_cx = r.left() + r.width() * 0.5;
-            a.btn_top = r.top();
-            a.target_x = (r.left() - 26.0).clamp((a.start_x + 120.0).min(a.vw - 48.0), (a.vw - 44.0).max(80.0));
-            a.floor_y = (r.top() - 2.0).clamp(160.0, a.vh - 16.0);
-            btn_ok = true;
+            a.center_bar = BarRect {
+                left: r.left(),
+                top: r.top(),
+                right: r.right(),
+                bottom: r.bottom(),
+            };
+            d2_ok = true;
         }
     }
 
-    (a, dock_ok && btn_ok)
+    let mut d3_ok = false;
+    if let Ok(Some(btn)) = doc.query_selector("[data-action=\"clean-toggle\"]") {
+        let br = btn.get_bounding_client_rect();
+        if br.width() > 0.0 && br.height() > 0.0 {
+            a.clean_cx = br.left() + br.width() * 0.5;
+            a.clean_top = br.top();
+            if let Ok(Some(hud)) = btn.closest(".bottom-hud") {
+                let hr = hud.get_bounding_client_rect();
+                if hr.width() > 0.0 && hr.height() > 0.0 {
+                    a.right_bar = BarRect {
+                        left: hr.left(),
+                        top: hr.top(),
+                        right: hr.right(),
+                        bottom: hr.bottom(),
+                    };
+                    a.clean_top = hr.top().min(br.top());
+                    d3_ok = true;
+                }
+            } else {
+                a.right_bar = BarRect {
+                    left: br.left() - 160.0,
+                    top: br.top() - 6.0,
+                    right: br.right() + 90.0,
+                    bottom: br.bottom() + 6.0,
+                };
+                d3_ok = true;
+            }
+        }
+    }
+
+    let max_bottom = a.dock1.bottom.max(a.center_bar.bottom).max(a.right_bar.bottom);
+    a.floor_y = (max_bottom + 2.0).clamp(180.0, vh - 4.0);
+
+    (a, d1_ok && d2_ok && d3_ok)
 }
 
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
@@ -95,11 +156,6 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 fn ease_in_out(t: f64) -> f64 {
     let u = t.clamp(0.0, 1.0);
     u * u * (3.0 - 2.0 * u)
-}
-
-fn ease_out_quad(t: f64) -> f64 {
-    let u = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - u) * (1.0 - u)
 }
 
 fn set_attr(el: &Option<web_sys::Element>, name: &str, val: &str) {
@@ -117,12 +173,13 @@ struct GuideAnimState {
     retry_count: u8,
 }
 
-/// Choreographed 5-phase MY CV onboarding sequence:
-/// Phase 0 (0..7s): stand above bottom-left dots + "Interact with Background" cloud
-/// Phase 1 (7.0..8.8s): tuck cloud -> sprint right along floor -> arc jump onto lower ledge
-/// Phase 2 (8.8..11.4s): climb sketched contour -> slide down slope -> hop back to floor
-/// Phase 3 (11.4..13.0s): shorter climb/hop -> settle right beside "Clean Everything" button
-/// Phase 4 (13.0..18.0s): point at button + "Click this to remove the script" callout -> auto-hide
+/// Choreographed 6-phase MY CV traversal across the real bottom bars (0.0s – 17.5s at 60fps):
+/// Phase 0 (0.0..3.5s): Stand on .model-dock with "Interact with Background" cloud
+/// Phase 1 (3.5..5.0s): Cloud fades -> drop off .model-dock right edge to floor -> sprint right to .workspace-mode-switch left
+/// Phase 2 (5.0..7.5s): Climb .workspace-mode-switch left -> run across top of GH INTERFACE | MY CV -> drop off right to floor
+/// Phase 3 (7.5..9.0s): Floor sprint right to [data-action="clean-toggle"]'s .bottom-hud left edge
+/// Phase 4 (9.0..12.0s): Climb .bottom-hud left -> run across buttons -> hop/pop directly onto top of Clean Everything
+/// Phase 5 (12.0..17.5s): Point down at Clean Everything + show "Click this to remove the script" callout -> auto-hide
 #[component]
 pub fn CvOnboardingGuide(
     visible: Signal<bool>,
@@ -148,7 +205,7 @@ pub fn CvOnboardingGuide(
     let cloud_g_ref = NodeRef::<leptos::svg::G>::new();
     let step4_ref = NodeRef::<leptos::html::Div>::new();
 
-    // Sample anchors cleanly on resize
+    // Re-sample all three bottom bars on resize
     {
         let anc = anchor_rc.clone();
         let st_r = state_rc.clone();
@@ -174,7 +231,7 @@ pub fn CvOnboardingGuide(
     let raf_cb: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
     let start_ms: Rc<RefCell<Option<f64>>> = Rc::new(RefCell::new(None));
 
-    // Build rAF closure once; only runs while active
+    // Build rAF closure once; runs smoothly at 60fps while active
     {
         let anc = anchor_rc.clone();
         let st_r = state_rc.clone();
@@ -202,7 +259,6 @@ pub fn CvOnboardingGuide(
                 st.retry_count = st.retry_count.saturating_add(1);
             }
 
-            // Record start_ms inside first rAF tick and compute elapsed wall-clock seconds
             let s_ms = *start_ms_c.borrow_mut().get_or_insert(now_ms);
             let t = ((now_ms - s_ms) / 1000.0).max(0.0);
             st.elapsed = t;
@@ -213,211 +269,222 @@ pub fn CvOnboardingGuide(
                 let _ = e.set_attribute("viewBox", &format!("0 0 {:.0} {:.0}", a.vw, a.vh));
             }
 
-            // Contour waypoints between bottom-left dock and Clean Everything button
-            let dx = (a.target_x - a.start_x).max(160.0);
-            let x0 = a.start_x;
-            let y0 = a.start_y;
-            let yf = a.floor_y;
-            let x1 = x0 + dx * 0.34;
-            let x2 = x0 + dx * 0.44;
-            let y2 = yf - 46.0;
-            let x3 = x0 + dx * 0.54;
-            let y3 = yf - 108.0;
-            let x4 = x0 + dx * 0.68;
-            let y4 = yf - 42.0;
-            let x5 = x0 + dx * 0.76;
-            let x6 = x0 + dx * 0.87;
-            let y6 = yf - 52.0;
-            let x7 = a.target_x;
+            // Key landmarks derived directly from real DOM bar rects
+            let d1_x = (a.dock1.left + (a.dock1.right - a.dock1.left) * 0.42).clamp(48.0, (a.vw - 120.0).max(48.0));
+            let d1_top = a.dock1.top;
+            let d1_drop_x = (a.dock1.right + 12.0).min(a.vw - 60.0);
 
+            let d2_l_floor = (a.center_bar.left - 12.0).max(d1_drop_x);
+            let d2_l_top = a.center_bar.left + 8.0;
+            let d2_r_top = (a.center_bar.right - 8.0).max(d2_l_top + 10.0);
+            let d2_r_floor = (a.center_bar.right + 14.0).min(a.vw - 40.0);
+            let d2_top = a.center_bar.top;
+
+            let d3_l_floor = (a.right_bar.left - 12.0).max(24.0);
+            let d3_l_top = a.right_bar.left + 10.0;
+            let d3_top = a.right_bar.top;
+            let clean_x = a.clean_cx.clamp(d3_l_top, (a.right_bar.right - 12.0).max(d3_l_top));
+            let clean_y = a.clean_top;
+            let yf = a.floor_y;
+
+            // Subtle dashed trace showing physical path over the bottom bars
             let contour_d = format!(
-                "M {x1:.1} {yf:.1} L {x2:.1} {y2:.1} L {x3:.1} {y3:.1} L {x4:.1} {y4:.1} L {x5:.1} {yf:.1} L {x6:.1} {y6:.1} L {x7:.1} {yf:.1}"
+                "M {d1_x:.1} {d1_top:.1} L {d1_drop_x:.1} {d1_top:.1} L {d1_drop_x:.1} {yf:.1} L {d2_l_floor:.1} {yf:.1} L {d2_l_top:.1} {d2_top:.1} L {d2_r_top:.1} {d2_top:.1} L {d2_r_floor:.1} {yf:.1} L {d3_l_floor:.1} {yf:.1} L {d3_l_top:.1} {d3_top:.1} L {clean_x:.1} {clean_y:.1}"
             );
             set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "d", &contour_d);
 
-            // Always play visible 0.0s - 16.5s (+ 0.3s fade) traversal at 60fps
-            if t >= 16.8 {
+            if t >= 17.5 {
                 st.active = false;
                 set_attr(&root_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", "0");
+                set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", "0");
                 if let Some(s4) = step4_ref.get_untracked() {
                     let _ = web_sys::HtmlElement::style(&s4).set_property("opacity", "0");
                 }
                 return;
+            }
+
+            let fade_in = (t / 0.25).clamp(0.0, 1.0);
+            let fade_out = ((17.5 - t) / 0.35).clamp(0.0, 1.0);
+            let root_op = fade_in.min(fade_out);
+            set_attr(&root_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{root_op:.2}"));
+
+            let cloud_op = if t < 3.5 {
+                (t / 0.25).clamp(0.0, 1.0)
+            } else if t < 3.78 {
+                (1.0 - (t - 3.5) / 0.28).clamp(0.0, 1.0)
             } else {
-                let fade_in = (t / 0.25).clamp(0.0, 1.0);
-                let fade_out = ((16.8 - t) / 0.30).clamp(0.0, 1.0);
-                let root_op = fade_in.min(fade_out);
-                set_attr(&root_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{root_op:.2}"));
+                0.0
+            };
+            set_attr(&cloud_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{cloud_op:.2}"));
 
-                let cloud_op = if t < 3.5 {
-                    (t / 0.25).clamp(0.0, 1.0)
-                } else if t < 3.78 {
-                    (1.0 - (t - 3.5) / 0.28).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                set_attr(&cloud_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{cloud_op:.2}"));
+            let contour_op = if t >= 3.6 && t < 12.0 {
+                ((t - 3.6) / 0.35).clamp(0.0, 0.28)
+            } else if t >= 12.0 && t < 12.6 {
+                (0.28 * (1.0 - (t - 12.0) / 0.6)).max(0.0)
+            } else {
+                0.0
+            };
+            set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{contour_op:.2}"));
 
-                let contour_op = if t >= 3.7 && t < 11.5 {
-                    ((t - 3.7) / 0.35).clamp(0.0, 0.36)
-                } else if t >= 11.5 && t < 12.1 {
-                    (0.36 * (1.0 - (t - 11.5) / 0.6)).max(0.0)
-                } else {
-                    0.0
-                };
-                set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{contour_op:.2}"));
+            // Modes: 0=idle/cloud, 1=run right, 2=drop/hop arc, 3=climb up, 4=point down at Clean Everything
+            let (px, py, mode, phase) = if t < 3.5 {
+                // Phase 0 (0.0s - 3.5s): Stand on .model-dock with cloud
+                (d1_x, d1_top, 0_u8, t)
+            } else if t < 4.15 {
+                // Phase 1a (3.5s - 4.15s): Step to .model-dock right edge & drop down onto floor_y
+                let u = (t - 3.5) / 0.65;
+                let arc = -18.0 * (u * std::f64::consts::PI).sin();
+                (lerp(d1_x, d1_drop_x, u), lerp(d1_top, yf, u * u) + arc, 2, u)
+            } else if t < 5.0 {
+                // Phase 1b (4.15s - 5.0s): Sprint right along floor_y to left side of GH INTERFACE / MY CV bar
+                let u = ease_in_out((t - 4.15) / 0.85);
+                (lerp(d1_drop_x, d2_l_floor, u), yf, 1, (t - 4.15) * 16.0)
+            } else if t < 5.8 {
+                // Phase 2a (5.0s - 5.8s): Climb up left side of .workspace-mode-switch
+                let u = ease_in_out((t - 5.0) / 0.8);
+                (lerp(d2_l_floor, d2_l_top, u), lerp(yf, d2_top, u), 3, (t - 5.0) * 12.0)
+            } else if t < 6.8 {
+                // Phase 2b (5.8s - 6.8s): Run across top edge of GH INTERFACE and MY CV buttons
+                let u = ease_in_out((t - 5.8) / 1.0);
+                (lerp(d2_l_top, d2_r_top, u), d2_top, 1, (t - 5.8) * 16.0)
+            } else if t < 7.5 {
+                // Phase 2c (6.8s - 7.5s): Drop down off right edge of .workspace-mode-switch back to floor_y
+                let u = (t - 6.8) / 0.7;
+                let arc = -16.0 * (u * std::f64::consts::PI).sin();
+                (lerp(d2_r_top, d2_r_floor, u), lerp(d2_top, yf, u * u) + arc, 2, u)
+            } else if t < 9.0 {
+                // Phase 3 (7.5s - 9.0s): Floor sprint right from center bar to left edge of right-hand .bottom-hud bar
+                let u = ease_in_out((t - 7.5) / 1.5);
+                (lerp(d2_r_floor, d3_l_floor, u), yf, 1, (t - 7.5) * 15.0)
+            } else if t < 9.9 {
+                // Phase 4a (9.0s - 9.9s): Climb up left side of right-hand .bottom-hud bar
+                let u = ease_in_out((t - 9.0) / 0.9);
+                (lerp(d3_l_floor, d3_l_top, u), lerp(yf, d3_top, u), 3, (t - 9.0) * 12.0)
+            } else if t < 11.4 {
+                // Phase 4b (9.9s - 11.4s): Run across top of Reset / zoom / + Result / Auto-Arrange right to Clean Everything
+                let u = ease_in_out((t - 9.9) / 1.5);
+                (lerp(d3_l_top, clean_x, u), lerp(d3_top, clean_y, u), 1, (t - 9.9) * 16.0)
+            } else if t < 12.0 {
+                // Phase 4c (11.4s - 12.0s): Stop & cheerful hop/pop directly above Clean Everything
+                let u = (t - 11.4) / 0.6;
+                let pop_arc = -26.0 * (u * std::f64::consts::PI).sin();
+                (clean_x, clean_y + pop_arc, 2, u)
+            } else {
+                // Phase 5 (12.0s - 17.5s): Stand above Clean Everything pointing down at it
+                (clean_x, clean_y, 4, t - 12.0)
+            };
 
-                let (px, py, mode, phase) = if t < 3.5 {
-                    (x0, y0, 0_u8, t) // Phase 0 (0..3.5s): Stand above bottom-left dots + cloud
-                } else if t < 5.0 {
-                    let u = ease_in_out((t - 3.5) / 1.5);
-                    (lerp(x0, x1, u), lerp(y0, yf, u), 1, (t - 3.5) * 14.0) // Phase 1a (3.5..5.0s): Sprint right along floor
-                } else if t < 6.0 {
-                    let u = (t - 5.0) / 1.0;
-                    let arc = -48.0 * (u * std::f64::consts::PI).sin();
-                    (lerp(x1, x2, u), lerp(yf, y2, u) + arc, 2, u) // Phase 1b (5.0..6.0s): Arc jump to lower ledge
-                } else if t < 7.4 {
-                    let u = ease_in_out((t - 6.0) / 1.4);
-                    (lerp(x2, x3, u), lerp(y2, y3, u), 3, (t - 6.0) * 10.0) // Phase 2a (6.0..7.4s): Climb 1
-                } else if t < 8.4 {
-                    let u = ease_out_quad((t - 7.4) / 1.0);
-                    (lerp(x3, x4, u), lerp(y3, y4, u), 4, u) // Phase 2b (7.4..8.4s): Slope slide down
-                } else if t < 9.2 {
-                    let u = (t - 8.4) / 0.8;
-                    let arc = -28.0 * (u * std::f64::consts::PI).sin();
-                    (lerp(x4, x5, u), lerp(y4, yf, u) + arc, 2, u) // Phase 2c (8.4..9.2s): Hop back to floor
-                } else if t < 10.6 {
-                    let u = ease_in_out((t - 9.2) / 1.4);
-                    (lerp(x5, x6, u), lerp(yf, y6, u), 3, (t - 9.2) * 10.0) // Phase 3a (9.2..10.6s): Shorter climb 2
-                } else if t < 11.5 {
-                    let u = (t - 10.6) / 0.9;
-                    let arc = -30.0 * (u * std::f64::consts::PI).sin();
-                    (lerp(x6, x7, u), lerp(y6, yf, u) + arc, 2, u) // Phase 3b (10.6..11.5s): Final hop beside "Clean Everything"
-                } else {
-                    (x7, yf, 5, t - 11.5) // Phase 4 (11.5..16.5s): Point at button + callout
-                };
-
-                let amp = if reduced_motion { 0.45 } else { 1.0 };
-                let (lean, bob, leg_l_d, leg_r_d, arm_l_d, arm_r_d) = match mode {
-                    0 => {
-                        let br = (phase * 2.3).sin() * 1.8 * amp;
-                        let sw = (phase * 2.8).sin() * 4.0 * amp;
-                        (
-                            0.0,
-                            br,
-                            "M 0 -22 L -6 -10 L -10 0".to_string(),
-                            "M 0 -22 L 6 -10 L 10 0".to_string(),
-                            format!("M 0 -43 L -11 -31 L -13 {:.1}", -18.0 + sw * 0.4),
-                            format!("M 0 -43 L 14 -48 L 24 {:.1}", -54.0 + sw),
-                        )
-                    }
-                    1 => {
-                        let s = phase.sin();
-                        let c = phase.cos();
-                        let rb = -s.abs() * 5.0;
-                        let lkx = s * 11.0 + 4.0;
-                        let lky = -11.0 - c.max(0.0) * 5.0;
-                        let lfx = lkx - 5.0 + s * 9.0;
-                        let rkx = -s * 11.0 + 4.0;
-                        let rky = -11.0 - (-c).max(0.0) * 5.0;
-                        let rfx = rkx - 5.0 - s * 9.0;
-                        (
-                            8.0,
-                            rb,
-                            format!("M 0 -22 L {lkx:.1} {lky:.1} L {lfx:.1} 0"),
-                            format!("M 0 -22 L {rkx:.1} {rky:.1} L {rfx:.1} 0"),
-                            format!("M 8 -43 L {:.1} -33 L {:.1} -24", 8.0 - s * 11.0, 12.0 - s * 14.0),
-                            format!("M 8 -43 L {:.1} -33 L {:.1} -24", 8.0 + s * 11.0, 14.0 + s * 14.0),
-                        )
-                    }
-                    2 => (
-                        5.0,
+            let amp = if reduced_motion { 0.45 } else { 1.0 };
+            let (lean, bob, leg_l_d, leg_r_d, arm_l_d, arm_r_d) = match mode {
+                0 => {
+                    let br = (phase * 2.3).sin() * 1.8 * amp;
+                    let sw = (phase * 2.8).sin() * 4.0 * amp;
+                    (
                         0.0,
-                        "M 0 -22 L -4 -14 L -11 -6".to_string(),
-                        "M 0 -22 L 10 -14 L 8 -4".to_string(),
-                        "M 5 -43 L -8 -50 L -14 -42".to_string(),
-                        "M 5 -43 L 16 -54 L 22 -48".to_string(),
-                    ),
-                    3 => {
-                        let s = phase.sin();
-                        (
-                            4.0,
-                            s.abs() * -2.5,
-                            format!("M 0 -22 L -5 {:.1} L -2 {:.1}", -12.0 + s * 5.0, s * 6.0 - 2.0),
-                            format!("M 0 -22 L 8 {:.1} L 6 {:.1}", -12.0 - s * 5.0, -s * 6.0 - 2.0),
-                            format!("M 4 -43 L 10 {:.1} L 14 {:.1}", -48.0 - s * 9.0, -56.0 - s * 10.0),
-                            format!("M 4 -43 L 10 {:.1} L 14 {:.1}", -48.0 + s * 9.0, -56.0 + s * 10.0),
-                        )
-                    }
-                    4 => (
-                        -4.0,
+                        br,
+                        "M 0 -22 L -6 -10 L -10 0".to_string(),
+                        "M 0 -22 L 6 -10 L 10 0".to_string(),
+                        format!("M 0 -43 L -11 -31 L -13 {:.1}", -18.0 + sw * 0.4),
+                        format!("M 0 -43 L 14 -48 L 24 {:.1}", -54.0 + sw),
+                    )
+                }
+                1 => {
+                    let s = phase.sin();
+                    let c = phase.cos();
+                    let rb = -s.abs() * 5.0;
+                    let lkx = s * 11.0 + 4.0;
+                    let lky = -11.0 - c.max(0.0) * 5.0;
+                    let lfx = lkx - 5.0 + s * 9.0;
+                    let rkx = -s * 11.0 + 4.0;
+                    let rky = -11.0 - (-c).max(0.0) * 5.0;
+                    let rfx = rkx - 5.0 - s * 9.0;
+                    (
+                        8.0,
+                        rb,
+                        format!("M 0 -22 L {lkx:.1} {lky:.1} L {lfx:.1} 0"),
+                        format!("M 0 -22 L {rkx:.1} {rky:.1} L {rfx:.1} 0"),
+                        format!("M 8 -43 L {:.1} -33 L {:.1} -24", 8.0 - s * 11.0, 12.0 - s * 14.0),
+                        format!("M 8 -43 L {:.1} -33 L {:.1} -24", 8.0 + s * 11.0, 14.0 + s * 14.0),
+                    )
+                }
+                2 => (
+                    4.0,
+                    0.0,
+                    "M 0 -22 L -5 -13 L -10 -4".to_string(),
+                    "M 0 -22 L 9 -13 L 8 -3".to_string(),
+                    "M 4 -43 L -9 -50 L -14 -42".to_string(),
+                    "M 4 -43 L 15 -52 L 20 -44".to_string(),
+                ),
+                3 => {
+                    let s = phase.sin();
+                    (
                         4.0,
-                        "M 0 -18 L 10 -10 L 14 -2".to_string(),
-                        "M 0 -18 L 14 -8 L 20 -1".to_string(),
-                        "M -4 -39 L -16 -46 L -22 -40".to_string(),
-                        "M -4 -39 L 10 -44 L 16 -38".to_string(),
-                    ),
-                    _ => {
-                        let settle = if phase < 0.25 {
-                            (phase / 0.25 * std::f64::consts::PI).sin() * 4.0 * amp
-                        } else {
-                            (phase * 2.5).sin() * 1.4 * amp
-                        };
-                        (
-                            2.0,
-                            settle,
-                            "M 0 -22 L -7 -11 L -9 0".to_string(),
-                            "M 0 -22 L 7 -11 L 10 0".to_string(),
-                            "M 2 -43 L -9 -30 L -11 -18".to_string(),
-                            "M 2 -43 L 15 -34 L 24 -20".to_string(),
-                        )
-                    }
-                };
-
-                set_attr(&char_g_ref.get_untracked().map(|e| e.unchecked_into()), "transform", &format!("translate({px:.1}, {py:.1})"));
-                set_attr(&leg_l_ref.get_untracked().map(|e| e.unchecked_into()), "d", &leg_l_d);
-                set_attr(&leg_r_ref.get_untracked().map(|e| e.unchecked_into()), "d", &leg_r_d);
-                if let Some(t_el) = torso_ref.get_untracked() {
-                    let e: &web_sys::Element = t_el.as_ref();
-                    let _ = e.set_attribute("x1", &format!("{lean:.1}"));
-                    let _ = e.set_attribute("y1", &format!("{:.1}", -46.0 + bob));
-                    let _ = e.set_attribute("x2", "0");
-                    let _ = e.set_attribute("y2", &format!("{:.1}", -22.0 + bob * 0.4));
+                        s.abs() * -2.5,
+                        format!("M 0 -22 L -5 {:.1} L -2 {:.1}", -12.0 + s * 5.0, s * 6.0 - 2.0),
+                        format!("M 0 -22 L 8 {:.1} L 6 {:.1}", -12.0 - s * 5.0, -s * 6.0 - 2.0),
+                        format!("M 4 -43 L 10 {:.1} L 14 {:.1}", -48.0 - s * 9.0, -56.0 - s * 10.0),
+                        format!("M 4 -43 L 10 {:.1} L 14 {:.1}", -48.0 + s * 9.0, -56.0 + s * 10.0),
+                    )
                 }
-                set_attr(&arm_l_ref.get_untracked().map(|e| e.unchecked_into()), "d", &arm_l_d);
-                set_attr(&arm_r_ref.get_untracked().map(|e| e.unchecked_into()), "d", &arm_r_d);
+                _ => {
+                    // Phase 5: Landed right on/above Clean Everything, leaning down slightly pointing straight at the button!
+                    let nod = (phase * 3.0).sin() * 2.2 * amp;
+                    (
+                        2.0,
+                        nod * 0.4,
+                        "M 0 -22 L -7 -11 L -9 0".to_string(),
+                        "M 0 -22 L 7 -11 L 9 0".to_string(),
+                        "M 2 -43 L -10 -31 L -12 -18".to_string(),
+                        format!("M 2 -43 L 10 -26 L 4 {:.1}", -6.0 + nod),
+                    )
+                }
+            };
+
+            set_attr(&char_g_ref.get_untracked().map(|e| e.unchecked_into()), "transform", &format!("translate({px:.1}, {py:.1})"));
+            set_attr(&leg_l_ref.get_untracked().map(|e| e.unchecked_into()), "d", &leg_l_d);
+            set_attr(&leg_r_ref.get_untracked().map(|e| e.unchecked_into()), "d", &leg_r_d);
+            if let Some(t_el) = torso_ref.get_untracked() {
+                let e: &web_sys::Element = t_el.as_ref();
+                let _ = e.set_attribute("x1", &format!("{lean:.1}"));
+                let _ = e.set_attribute("y1", &format!("{:.1}", -46.0 + bob));
+                let _ = e.set_attribute("x2", "0");
+                let _ = e.set_attribute("y2", &format!("{:.1}", -22.0 + bob * 0.4));
+            }
+            set_attr(&arm_l_ref.get_untracked().map(|e| e.unchecked_into()), "d", &arm_l_d);
+            set_attr(&arm_r_ref.get_untracked().map(|e| e.unchecked_into()), "d", &arm_r_d);
+            set_attr(
+                &head_g_ref.get_untracked().map(|e| e.unchecked_into()),
+                "transform",
+                &format!("translate({:.1}, {:.1})", lean * 1.15, -59.0 + bob),
+            );
+            if t < 3.85 {
                 set_attr(
-                    &head_g_ref.get_untracked().map(|e| e.unchecked_into()),
+                    &cloud_g_ref.get_untracked().map(|e| e.unchecked_into()),
                     "transform",
-                    &format!("translate({:.1}, {:.1})", lean * 1.15, -59.0 + bob),
+                    &format!("translate({:.1}, {:.1})", lean * 1.15 + 32.0, -72.0 + bob),
                 );
-                if t < 3.85 {
-                    set_attr(
-                        &cloud_g_ref.get_untracked().map(|e| e.unchecked_into()),
-                        "transform",
-                        &format!("translate({:.1}, {:.1})", lean * 1.15 + 32.0, -72.0 + bob),
-                    );
-                }
+            }
 
-                if let Some(s4) = step4_ref.get_untracked() {
-                    let half_w = 122.0_f64;
-                    let cx = a.btn_cx.clamp(12.0 + half_w, (a.vw - 12.0 - half_w).max(12.0 + half_w));
-                    let adx = (a.btn_cx - cx).clamp(-half_w + 18.0, half_w - 18.0);
-                    let show_step4 = t >= 11.5 && t < 16.5;
-                    let style = web_sys::HtmlElement::style(&s4);
-                    let _ = style.set_property("--g2-x", &format!("{cx:.1}px"));
-                    let _ = style.set_property("--g2-y", &format!("{:.1}px", a.btn_top));
-                    let _ = style.set_property("--g2-adx", &format!("{adx:.1}px"));
-                    let _ = style.set_property("opacity", if show_step4 { "1" } else { "0" });
-                    let _ = style.set_property(
-                        "transform",
-                        if show_step4 {
-                            "translate3d(calc(var(--g2-x) - 50%), calc(var(--g2-y) - 100% - 12px), 0) scale(1)"
-                        } else {
-                            "translate3d(calc(var(--g2-x) - 50%), calc(var(--g2-y) - 100% - 4px), 0) scale(0.96)"
-                        },
-                    );
-                }
+            // Phase 5 callout positioned clearly above Debansu & [data-action="clean-toggle"] (12.0s - 17.15s)
+            if let Some(s4) = step4_ref.get_untracked() {
+                let half_w = 122.0_f64;
+                let cx = clean_x.clamp(12.0 + half_w, (a.vw - 12.0 - half_w).max(12.0 + half_w));
+                let adx = (clean_x - cx).clamp(-half_w + 18.0, half_w - 18.0);
+                let callout_y = (clean_y - 78.0).max(52.0);
+                let show_step5 = t >= 12.0 && t < 17.15;
+                let style = web_sys::HtmlElement::style(&s4);
+                let _ = style.set_property("--g2-x", &format!("{cx:.1}px"));
+                let _ = style.set_property("--g2-y", &format!("{callout_y:.1}px"));
+                let _ = style.set_property("--g2-adx", &format!("{adx:.1}px"));
+                let _ = style.set_property("opacity", if show_step5 { "1" } else { "0" });
+                let _ = style.set_property(
+                    "transform",
+                    if show_step5 {
+                        "translate3d(calc(var(--g2-x) - 50%), calc(var(--g2-y) - 100% - 8px), 0) scale(1)"
+                    } else {
+                        "translate3d(calc(var(--g2-x) - 50%), calc(var(--g2-y) - 100% - 2px), 0) scale(0.96)"
+                    },
+                );
             }
 
             if alive_c.load(Ordering::Relaxed) && st.active {
