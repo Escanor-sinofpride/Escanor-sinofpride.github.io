@@ -149,14 +149,11 @@ fn measure_anchors(has_popover: bool) -> (TravAnchor, bool) {
     (a, d1_ok && d2_ok && d3_ok)
 }
 
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
-}
-
-fn ease_in_out(t: f64) -> f64 {
-    let u = t.clamp(0.0, 1.0);
-    u * u * (3.0 - 2.0 * u)
-}
+const SPEED_PX_PER_SEC: f64 = 160.0;
+const CLIMB_SPEED_MULT: f64 = 0.85;
+const HOLD_INTRO_SECS: f64 = 3.5;
+const HOP_POP_SECS: f64 = 0.50;
+const HOLD_CALLOUT_SECS: f64 = 5.0;
 
 fn set_attr(el: &Option<web_sys::Element>, name: &str, val: &str) {
     if let Some(e) = el {
@@ -173,13 +170,12 @@ struct GuideAnimState {
     retry_count: u8,
 }
 
-/// Choreographed 6-phase MY CV traversal across the real bottom bars (0.0s – 17.5s at 60fps):
+/// Choreographed MY CV traversal across real bottom bars with uniform px/sec speed:
 /// Phase 0 (0.0..3.5s): Stand on .model-dock with "Interact with Background" cloud
-/// Phase 1 (3.5..5.0s): Cloud fades -> drop off .model-dock right edge to floor -> sprint right to .workspace-mode-switch left
-/// Phase 2 (5.0..7.5s): Climb .workspace-mode-switch left -> run across top of GH INTERFACE | MY CV -> drop off right to floor
-/// Phase 3 (7.5..9.0s): Floor sprint right to [data-action="clean-toggle"]'s .bottom-hud left edge
-/// Phase 4 (9.0..12.0s): Climb .bottom-hud left -> run across buttons -> hop/pop directly onto top of Clean Everything
-/// Phase 5 (12.0..17.5s): Point down at Clean Everything + show "Click this to remove the script" callout -> auto-hide
+/// Traversal Segments (derived from real Euclidean distances at SPEED_PX_PER_SEC = 160.0):
+/// - Drop off .model-dock -> Floor run -> Climb .workspace-mode-switch left -> Run across top ->
+///   Drop off right -> Floor run -> Climb .bottom-hud left -> Run across top -> Hop on Clean Everything
+/// Final Callout (5.0s after landing): Point down + "Click this to remove the script" -> auto-hide
 #[component]
 pub fn CvOnboardingGuide(
     visible: Signal<bool>,
@@ -194,7 +190,6 @@ pub fn CvOnboardingGuide(
 
     let overlay_svg_ref = NodeRef::<leptos::svg::Svg>::new();
     let root_g_ref = NodeRef::<leptos::svg::G>::new();
-    let contour_path_ref = NodeRef::<leptos::svg::Path>::new();
     let char_g_ref = NodeRef::<leptos::svg::G>::new();
     let leg_l_ref = NodeRef::<leptos::svg::Path>::new();
     let leg_r_ref = NodeRef::<leptos::svg::Path>::new();
@@ -287,16 +282,37 @@ pub fn CvOnboardingGuide(
             let clean_y = a.clean_top;
             let yf = a.floor_y;
 
-            // Subtle dashed trace showing physical path over the bottom bars
-            let contour_d = format!(
-                "M {d1_x:.1} {d1_top:.1} L {d1_drop_x:.1} {d1_top:.1} L {d1_drop_x:.1} {yf:.1} L {d2_l_floor:.1} {yf:.1} L {d2_l_top:.1} {d2_top:.1} L {d2_r_top:.1} {d2_top:.1} L {d2_r_floor:.1} {yf:.1} L {d3_l_floor:.1} {yf:.1} L {d3_l_top:.1} {d3_top:.1} L {clean_x:.1} {clean_y:.1}"
-            );
-            set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "d", &contour_d);
+            // Euclidean segment durations derived at uniform SPEED_PX_PER_SEC
+            let seg_dur = |x0: f64, y0: f64, x1: f64, y1: f64, mult: f64| -> f64 {
+                let dist = (x1 - x0).hypot(y1 - y0);
+                (dist / (SPEED_PX_PER_SEC * mult)).max(0.25)
+            };
 
-            if t >= 17.5 {
+            let d_drop1 = seg_dur(d1_x, d1_top, d1_drop_x, yf, 1.0);
+            let d_run1 = seg_dur(d1_drop_x, yf, d2_l_floor, yf, 1.0);
+            let d_climb1 = seg_dur(d2_l_floor, yf, d2_l_top, d2_top, CLIMB_SPEED_MULT);
+            let d_top1 = seg_dur(d2_l_top, d2_top, d2_r_top, d2_top, 1.0);
+            let d_drop2 = seg_dur(d2_r_top, d2_top, d2_r_floor, yf, 1.0);
+            let d_run2 = seg_dur(d2_r_floor, yf, d3_l_floor, yf, 1.0);
+            let d_climb2 = seg_dur(d3_l_floor, yf, d3_l_top, d3_top, CLIMB_SPEED_MULT);
+            let d_top2 = seg_dur(d3_l_top, d3_top, clean_x, clean_y, 1.0);
+
+            let t1 = HOLD_INTRO_SECS;
+            let t2 = t1 + d_drop1;
+            let t3 = t2 + d_run1;
+            let t4 = t3 + d_climb1;
+            let t5 = t4 + d_top1;
+            let t6 = t5 + d_drop2;
+            let t7 = t6 + d_run2;
+            let t8 = t7 + d_climb2;
+            let t9 = t8 + d_top2;
+            let t_land = t9 + HOP_POP_SECS;
+            let t_callout_end = t_land + HOLD_CALLOUT_SECS;
+            let t_total = t_callout_end + 0.35;
+
+            if t >= t_total {
                 st.active = false;
                 set_attr(&root_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", "0");
-                set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", "0");
                 if let Some(s4) = step4_ref.get_untracked() {
                     let _ = web_sys::HtmlElement::style(&s4).set_property("opacity", "0");
                 }
@@ -304,74 +320,61 @@ pub fn CvOnboardingGuide(
             }
 
             let fade_in = (t / 0.25).clamp(0.0, 1.0);
-            let fade_out = ((17.5 - t) / 0.35).clamp(0.0, 1.0);
+            let fade_out = ((t_total - t) / 0.35).clamp(0.0, 1.0);
             let root_op = fade_in.min(fade_out);
             set_attr(&root_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{root_op:.2}"));
 
-            let cloud_op = if t < 3.5 {
+            let cloud_op = if t < HOLD_INTRO_SECS {
                 (t / 0.25).clamp(0.0, 1.0)
-            } else if t < 3.78 {
-                (1.0 - (t - 3.5) / 0.28).clamp(0.0, 1.0)
+            } else if t < HOLD_INTRO_SECS + 0.28 {
+                (1.0 - (t - HOLD_INTRO_SECS) / 0.28).clamp(0.0, 1.0)
             } else {
                 0.0
             };
             set_attr(&cloud_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{cloud_op:.2}"));
 
-            let contour_op = if t >= 3.6 && t < 12.0 {
-                ((t - 3.6) / 0.35).clamp(0.0, 0.28)
-            } else if t >= 12.0 && t < 12.6 {
-                (0.28 * (1.0 - (t - 12.0) / 0.6)).max(0.0)
-            } else {
-                0.0
-            };
-            set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", &format!("{contour_op:.2}"));
-
-            // Modes: 0=idle/cloud, 1=run right, 2=drop/hop arc, 3=climb up, 4=point down at Clean Everything
-            let (px, py, mode, phase) = if t < 3.5 {
-                // Phase 0 (0.0s - 3.5s): Stand on .model-dock with cloud
+            // Modes: 0=idle/cloud, 1=uniform horizontal run, 2=drop/hop arc, 3=climb up, 4=point down at Clean Everything
+            let lerp_seg = |a: f64, b: f64, u: f64| -> f64 { a + (b - a) * u.clamp(0.0, 1.0) };
+            let (px, py, mode, phase) = if t < t1 {
                 (d1_x, d1_top, 0_u8, t)
-            } else if t < 4.15 {
-                // Phase 1a (3.5s - 4.15s): Step to .model-dock right edge & drop down onto floor_y
-                let u = (t - 3.5) / 0.65;
+            } else if t < t2 {
+                let u = ((t - t1) / d_drop1).clamp(0.0, 1.0);
                 let arc = -18.0 * (u * std::f64::consts::PI).sin();
-                (lerp(d1_x, d1_drop_x, u), lerp(d1_top, yf, u * u) + arc, 2, u)
-            } else if t < 5.0 {
-                // Phase 1b (4.15s - 5.0s): Sprint right along floor_y to left side of GH INTERFACE / MY CV bar
-                let u = ease_in_out((t - 4.15) / 0.85);
-                (lerp(d1_drop_x, d2_l_floor, u), yf, 1, (t - 4.15) * 16.0)
-            } else if t < 5.8 {
-                // Phase 2a (5.0s - 5.8s): Climb up left side of .workspace-mode-switch
-                let u = ease_in_out((t - 5.0) / 0.8);
-                (lerp(d2_l_floor, d2_l_top, u), lerp(yf, d2_top, u), 3, (t - 5.0) * 12.0)
-            } else if t < 6.8 {
-                // Phase 2b (5.8s - 6.8s): Run across top edge of GH INTERFACE and MY CV buttons
-                let u = ease_in_out((t - 5.8) / 1.0);
-                (lerp(d2_l_top, d2_r_top, u), d2_top, 1, (t - 5.8) * 16.0)
-            } else if t < 7.5 {
-                // Phase 2c (6.8s - 7.5s): Drop down off right edge of .workspace-mode-switch back to floor_y
-                let u = (t - 6.8) / 0.7;
+                (lerp_seg(d1_x, d1_drop_x, u), lerp_seg(d1_top, yf, u * u) + arc, 2, u)
+            } else if t < t3 {
+                let u = ((t - t2) / d_run1).clamp(0.0, 1.0);
+                let dist = (d2_l_floor - d1_drop_x).abs();
+                (lerp_seg(d1_drop_x, d2_l_floor, u), yf, 1, u * dist * 0.12)
+            } else if t < t4 {
+                let u = ((t - t3) / d_climb1).clamp(0.0, 1.0);
+                let dist = (d2_l_top - d2_l_floor).hypot(d2_top - yf);
+                (lerp_seg(d2_l_floor, d2_l_top, u), lerp_seg(yf, d2_top, u), 3, u * dist * 0.14)
+            } else if t < t5 {
+                let u = ((t - t4) / d_top1).clamp(0.0, 1.0);
+                let dist = (d2_r_top - d2_l_top).abs();
+                (lerp_seg(d2_l_top, d2_r_top, u), d2_top, 1, u * dist * 0.12)
+            } else if t < t6 {
+                let u = ((t - t5) / d_drop2).clamp(0.0, 1.0);
                 let arc = -16.0 * (u * std::f64::consts::PI).sin();
-                (lerp(d2_r_top, d2_r_floor, u), lerp(d2_top, yf, u * u) + arc, 2, u)
-            } else if t < 9.0 {
-                // Phase 3 (7.5s - 9.0s): Floor sprint right from center bar to left edge of right-hand .bottom-hud bar
-                let u = ease_in_out((t - 7.5) / 1.5);
-                (lerp(d2_r_floor, d3_l_floor, u), yf, 1, (t - 7.5) * 15.0)
-            } else if t < 9.9 {
-                // Phase 4a (9.0s - 9.9s): Climb up left side of right-hand .bottom-hud bar
-                let u = ease_in_out((t - 9.0) / 0.9);
-                (lerp(d3_l_floor, d3_l_top, u), lerp(yf, d3_top, u), 3, (t - 9.0) * 12.0)
-            } else if t < 11.4 {
-                // Phase 4b (9.9s - 11.4s): Run across top of Reset / zoom / + Result / Auto-Arrange right to Clean Everything
-                let u = ease_in_out((t - 9.9) / 1.5);
-                (lerp(d3_l_top, clean_x, u), lerp(d3_top, clean_y, u), 1, (t - 9.9) * 16.0)
-            } else if t < 12.0 {
-                // Phase 4c (11.4s - 12.0s): Stop & cheerful hop/pop directly above Clean Everything
-                let u = (t - 11.4) / 0.6;
+                (lerp_seg(d2_r_top, d2_r_floor, u), lerp_seg(d2_top, yf, u * u) + arc, 2, u)
+            } else if t < t7 {
+                let u = ((t - t6) / d_run2).clamp(0.0, 1.0);
+                let dist = (d3_l_floor - d2_r_floor).abs();
+                (lerp_seg(d2_r_floor, d3_l_floor, u), yf, 1, u * dist * 0.12)
+            } else if t < t8 {
+                let u = ((t - t7) / d_climb2).clamp(0.0, 1.0);
+                let dist = (d3_l_top - d3_l_floor).hypot(d3_top - yf);
+                (lerp_seg(d3_l_floor, d3_l_top, u), lerp_seg(yf, d3_top, u), 3, u * dist * 0.14)
+            } else if t < t9 {
+                let u = ((t - t8) / d_top2).clamp(0.0, 1.0);
+                let dist = (clean_x - d3_l_top).hypot(clean_y - d3_top);
+                (lerp_seg(d3_l_top, clean_x, u), lerp_seg(d3_top, clean_y, u), 1, u * dist * 0.12)
+            } else if t < t_land {
+                let u = ((t - t9) / HOP_POP_SECS).clamp(0.0, 1.0);
                 let pop_arc = -26.0 * (u * std::f64::consts::PI).sin();
                 (clean_x, clean_y + pop_arc, 2, u)
             } else {
-                // Phase 5 (12.0s - 17.5s): Stand above Clean Everything pointing down at it
-                (clean_x, clean_y, 4, t - 12.0)
+                (clean_x, clean_y, 4, t - t_land)
             };
 
             let amp = if reduced_motion { 0.45 } else { 1.0 };
@@ -465,13 +468,13 @@ pub fn CvOnboardingGuide(
                 );
             }
 
-            // Phase 5 callout positioned clearly above Debansu & [data-action="clean-toggle"] (12.0s - 17.15s)
+            // Final callout positioned clearly above Debansu & [data-action="clean-toggle"] for HOLD_CALLOUT_SECS
             if let Some(s4) = step4_ref.get_untracked() {
                 let half_w = 122.0_f64;
                 let cx = clean_x.clamp(12.0 + half_w, (a.vw - 12.0 - half_w).max(12.0 + half_w));
                 let adx = (clean_x - cx).clamp(-half_w + 18.0, half_w - 18.0);
                 let callout_y = (clean_y - 78.0).max(52.0);
-                let show_step5 = t >= 12.0 && t < 17.15;
+                let show_step5 = t >= t_land && t < t_callout_end;
                 let style = web_sys::HtmlElement::style(&s4);
                 let _ = style.set_property("--g2-x", &format!("{cx:.1}px"));
                 let _ = style.set_property("--g2-y", &format!("{callout_y:.1}px"));
@@ -523,7 +526,6 @@ pub fn CvOnboardingGuide(
                     }
                 }
                 set_attr(&root_g_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", "0");
-                set_attr(&contour_path_ref.get_untracked().map(|e| e.unchecked_into()), "opacity", "0");
                 if let Some(s4) = step4_ref.get_untracked() {
                     let style = web_sys::HtmlElement::style(&s4);
                     let _ = style.set_property("opacity", "0");
@@ -577,16 +579,6 @@ pub fn CvOnboardingGuide(
         <div class="cv-guide-layer" aria-hidden="true">
             <svg node_ref=overlay_svg_ref class="cv-guide-svg" viewBox="0 0 1280 800" fill="none">
                 <g node_ref=root_g_ref opacity="0">
-                    <path
-                        node_ref=contour_path_ref
-                        d="M 0 0"
-                        stroke="currentColor"
-                        stroke-width="1.6"
-                        stroke-dasharray="5 5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        opacity="0"
-                    />
                     <g node_ref=char_g_ref stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
                         <path node_ref=leg_l_ref d="M 0 -22 L -10 0" />
                         <path node_ref=leg_r_ref d="M 0 -22 L 10 0" />
